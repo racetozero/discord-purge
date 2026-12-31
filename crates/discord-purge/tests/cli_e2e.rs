@@ -586,3 +586,251 @@ async fn raw_api_reaches_only_the_api_and_reports_discord_errors() {
         .await;
     assert_eq!(bad_id.code, 3);
 }
+
+/// Search over 60 messages (ids 1000 down to 941), and channel 10's history
+/// with one image and one PDF on message 21. Files are served at /files/.
+fn search_api(seen: &Seen) -> Response {
+    let host = seen.headers["host"].to_str().unwrap().to_string();
+    match (seen.method.as_str(), seen.path.as_str()) {
+        ("GET", "/v9/users/@me") => me(),
+        ("GET", "/v9/guilds/1/messages/search") => {
+            let offset: u64 = seen.param("offset")[0].parse().unwrap();
+            let groups: Vec<Value> = (offset..(offset + 25).min(60))
+                .map(|n| {
+                    let content = if n % 2 == 0 { "hello" } else { "help" };
+                    json!([{"id": (1000 - n).to_string(), "channel_id": "10", "content": content,
+                            "hit": true, "type": 0, "timestamp": "2025-01-02T00:00:00+00:00",
+                            "author": {"id": "7", "username": "alice"}}])
+                })
+                .collect();
+            ok(json!({"total_results": 60, "messages": groups}))
+        }
+        ("GET", "/v9/channels/10/messages") => ok(json!([
+            {"id": "21", "channel_id": "10", "content": "pics", "type": 0,
+             "author": {"id": "7", "username": "alice"},
+             "attachments": [
+                {"filename": "photo.png", "content_type": "image/png", "size": 5,
+                 "url": format!("http://{host}/files/photo.png")},
+                {"filename": "doc.pdf", "content_type": "application/pdf", "size": 3,
+                 "url": format!("http://{host}/files/doc.pdf")}]},
+            {"id": "20", "channel_id": "10", "content": "text", "type": 0,
+             "author": {"id": "7", "username": "alice"}, "attachments": []}
+        ])),
+        ("GET", "/files/photo.png") => b"image".to_vec().into_response(),
+        ("GET", "/files/doc.pdf") => b"pdf".to_vec().into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[tokio::test]
+async fn search_sends_every_filter_as_discord_query_parameters() {
+    let mock = Mock::start(search_api).await;
+    let home = Home::new();
+    let run = home
+        .discord(
+            &mock,
+            &[
+                "--agent",
+                "search",
+                "--guild",
+                "1",
+                "--content",
+                "hello",
+                "--from",
+                "me",
+                "--has",
+                "image",
+                "--has=-link",
+                "--in",
+                "10",
+                "--pinned",
+                "--after",
+                "2025-01-01",
+                "--sort",
+                "oldest",
+                "--author-type=-bot",
+                "--mentions",
+                "8",
+                "--link-hostname",
+                "github.com",
+                "--attachment-extension",
+                "png",
+                "--limit",
+                "3",
+                "--page-delay",
+                "0",
+            ],
+        )
+        .await;
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let envelope = run.envelope();
+    assert_eq!(envelope["meta"]["count"], 3);
+    assert_eq!(
+        envelope["data"][0]["url"],
+        "https://discord.com/channels/1/10/1000"
+    );
+    let search = mock
+        .seen()
+        .into_iter()
+        .find(|s| s.path.ends_with("/search"))
+        .unwrap();
+    let jan = ((1_735_689_600_000u64 - 1_420_070_400_000) << 22).to_string();
+    let expected = [
+        ("content", "hello"),
+        ("author_id", "7"),
+        ("author_type", "-bot"),
+        ("mentions", "8"),
+        ("has", "image"),
+        ("has", "-link"),
+        ("channel_id", "10"),
+        ("pinned", "true"),
+        ("link_hostname", "github.com"),
+        ("attachment_extension", "png"),
+        ("min_id", jan.as_str()),
+        ("sort_by", "timestamp"),
+        ("sort_order", "asc"),
+        ("offset", "0"),
+        ("include_nsfw", "true"),
+    ];
+    let expected: Vec<(String, String)> = expected
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    assert_eq!(search.query, expected);
+
+    let bad = home
+        .discord(
+            &mock,
+            &["--agent", "search", "--guild", "1", "--has", "pictures"],
+        )
+        .await;
+    assert_eq!(bad.code, 3);
+    let nowhere = home
+        .discord(&mock, &["--agent", "search", "--content", "x"])
+        .await;
+    assert_eq!(nowhere.code, 3);
+}
+
+#[tokio::test]
+async fn search_pages_through_every_result_and_filters_locally() {
+    let mock = Mock::start(search_api).await;
+    let home = Home::new();
+    let all = home
+        .discord(
+            &mock,
+            &[
+                "--agent",
+                "search",
+                "--guild",
+                "1",
+                "--all",
+                "--page-delay",
+                "0",
+            ],
+        )
+        .await
+        .envelope();
+    assert_eq!(all["meta"]["count"], 60);
+    assert_eq!(all["meta"]["complete"], true);
+    let offsets: Vec<String> = mock
+        .seen()
+        .iter()
+        .filter(|s| s.path.ends_with("/search"))
+        .map(|s| s.param("offset")[0].to_string())
+        .collect();
+    assert_eq!(offsets, ["0", "25", "50"]);
+
+    let matched = home
+        .discord(
+            &mock,
+            &[
+                "--agent",
+                "search",
+                "--guild",
+                "1",
+                "--match",
+                "/^h.llo$/i",
+                "--limit",
+                "5",
+                "--page-delay",
+                "0",
+            ],
+        )
+        .await
+        .envelope();
+    let rows = matched["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    assert!(rows.iter().all(|row| row["content"] == "hello"));
+}
+
+#[tokio::test]
+async fn export_saves_history_and_only_the_requested_files_without_the_token() {
+    let mock = Mock::start(search_api).await;
+    let home = Home::new();
+    let out = home.path().join("dump");
+    let out_arg = out.to_str().unwrap();
+    let args = [
+        "--agent",
+        "export",
+        "--channel",
+        "10",
+        "--out",
+        out_arg,
+        "--download",
+        "images",
+    ];
+    let run = home.discord(&mock, &args).await;
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let summary = run.envelope()["data"].clone();
+    assert_eq!(summary["source"], "history");
+    assert_eq!(summary["messages"], 2);
+    assert_eq!(summary["files"], 1);
+
+    let lines = std::fs::read_to_string(out.join("messages.ndjson")).unwrap();
+    assert_eq!(lines.lines().count(), 2);
+    let first: Value = serde_json::from_str(lines.lines().next().unwrap()).unwrap();
+    assert_eq!(first["url"], "https://discord.com/channels/@me/10/21");
+    assert_eq!(
+        std::fs::read(out.join("files/10/21-0-photo.png")).unwrap(),
+        b"image"
+    );
+    let downloads: Vec<Seen> = mock
+        .seen()
+        .into_iter()
+        .filter(|s| s.path.starts_with("/files/"))
+        .collect();
+    assert_eq!(downloads.len(), 1, "only the image was requested");
+    assert!(!downloads[0].headers.contains_key("authorization"));
+    assert!(!downloads[0].headers.contains_key("x-super-properties"));
+
+    // A second run keeps the saved file.
+    let again = home.discord(&mock, &args).await.envelope();
+    assert_eq!(again["data"]["skipped_files"], 1);
+
+    let csv = home
+        .discord(
+            &mock,
+            &[
+                "--agent",
+                "export",
+                "--guild",
+                "1",
+                "--content",
+                "hello",
+                "--out",
+                out_arg,
+                "--as",
+                "csv",
+                "--limit",
+                "4",
+                "--page-delay",
+                "0",
+            ],
+        )
+        .await
+        .envelope();
+    assert_eq!(csv["data"]["source"], "search");
+    let table = std::fs::read_to_string(out.join("messages.csv")).unwrap();
+    assert_eq!(table.lines().count(), 5);
+    assert!(table.starts_with("id,channel_id,timestamp,author_id,author,content,attachments,url"));
+}

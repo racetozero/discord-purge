@@ -14,6 +14,7 @@ pub mod engine;
 pub mod filter;
 pub mod identity;
 pub mod package;
+pub mod query;
 pub mod resume;
 pub mod search;
 pub mod selection;

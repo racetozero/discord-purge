@@ -10,4 +10,5 @@ pub mod legacy;
 mod output;
 mod purge;
 mod resources;
+mod search_cmd;
 mod update;

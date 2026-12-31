@@ -80,7 +80,7 @@ pub(crate) fn classify_parts(content: &str, attachments: Kind) -> Kind {
     kinds
 }
 
-pub(crate) fn attachment_kind(url: &str) -> Kind {
+pub fn attachment_kind(url: &str) -> Kind {
     let path = url.split(['?', '#']).next().unwrap_or(url);
     let base = path
         .rsplit(['/', '\\'])

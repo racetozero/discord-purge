@@ -113,26 +113,22 @@ pub struct SearchMessage {
     pub attachments: Vec<BrowseAttachment>,
 }
 
-#[derive(Debug, Clone)]
-pub struct SearchPage {
-    pub messages: Vec<SearchMessage>,
-    /// Discord's reported total (decreases as you delete). May be approximate.
-    pub total_results: i64,
-    /// `Some(wait)` when Discord returned 202 (index still building).
-    pub indexing: Option<Duration>,
+/// Where a search looks: a whole server (optionally narrowed with
+/// `channel_id` parameters), or one channel or DM.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SearchIn {
+    Guild(String),
+    Channel(String),
 }
 
-/// Parameters for a message search. Either `guild_id` (server, optionally
-/// limited to `channel_ids`) or exactly one channel ID (DM) must be set.
-#[derive(Debug, Clone, Default)]
-pub struct SearchParams {
-    pub guild_id: Option<String>,
-    pub channel_ids: Vec<String>,
-    pub author_id: String,
-    pub min_id: Option<String>,
-    pub max_id: Option<String>,
-    /// Results to skip. Discord accepts 0 to 9975.
-    pub offset: usize,
+#[derive(Debug, Clone)]
+pub struct SearchPage {
+    /// The matches (the `hit` of each result group), as Discord sent them.
+    pub messages: Vec<serde_json::Value>,
+    /// Discord's reported total (decreases as you delete). May be approximate.
+    pub total_results: i64,
+    /// `Some(wait)` when Discord returned 202 (index still building) or 429.
+    pub indexing: Option<Duration>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -205,7 +201,7 @@ struct ApiError {
 #[derive(Debug, Deserialize)]
 struct RawSearch {
     #[serde(default)]
-    messages: Vec<Vec<SearchMessage>>,
+    messages: Vec<Vec<serde_json::Value>>,
     #[serde(default)]
     total_results: i64,
 }
@@ -957,42 +953,37 @@ impl DiscordClient {
         }
     }
 
-    pub async fn search(&self, params: &SearchParams) -> anyhow::Result<SearchPage> {
-        let base_path = match (&params.guild_id, params.channel_ids.as_slice()) {
-            (Some(g), _) => format!("guilds/{g}/messages/search"),
-            (None, [c]) => format!("channels/{c}/messages/search"),
-            (None, _) => anyhow::bail!(
-                "A search needs a server ID, or exactly one DM channel ID. Supply one of them and retry."
-            ),
+    /// One page of a message search. `query` holds the filters, sorting, and
+    /// `offset` (see `query::SearchQuery` and `search::walk`).
+    pub async fn search(
+        &self,
+        within: &SearchIn,
+        query: &[(String, String)],
+    ) -> anyhow::Result<SearchPage> {
+        let (base_path, referer) = match within {
+            SearchIn::Guild(guild) => {
+                crate::selection::validate_id(guild)?;
+                let channel = query.iter().find(|(key, _)| key == "channel_id");
+                (
+                    format!("guilds/{guild}/messages/search"),
+                    channel.map(|(_, c)| format!("https://ptb.discord.com/channels/{guild}/{c}")),
+                )
+            }
+            SearchIn::Channel(channel) => {
+                crate::selection::validate_id(channel)?;
+                (
+                    format!("channels/{channel}/messages/search"),
+                    Some(format!("https://ptb.discord.com/channels/@me/{channel}")),
+                )
+            }
         };
-
-        // Filters come before sorting and paging, in the desktop client's order.
-        let mut query: Vec<(&str, String)> = vec![("author_id", params.author_id.clone())];
-        if params.guild_id.is_some() {
-            query.extend(params.channel_ids.iter().map(|c| ("channel_id", c.clone())));
-        }
-        if let Some(m) = &params.min_id {
-            query.push(("min_id", m.clone()));
-        }
-        if let Some(m) = &params.max_id {
-            query.push(("max_id", m.clone()));
-        }
-        query.push(("sort_by", "timestamp".into()));
-        query.push(("sort_order", "desc".into()));
-        query.push(("offset", params.offset.to_string()));
-        query.push(("include_nsfw", "true".into()));
-
         let mut request = self
             .http
             .get(self.url(&base_path))
-            .query(&query)
+            .query(query)
             .header("Authorization", &self.token);
-        if let Some(channel) = params.channel_ids.first() {
-            let guild = params.guild_id.as_deref().unwrap_or("@me");
-            request = request.header(
-                "Referer",
-                format!("https://ptb.discord.com/channels/{guild}/{channel}"),
-            );
+        if let Some(referer) = referer {
+            request = request.header("Referer", referer);
         }
         let response = self.send(request).await?;
 
@@ -1012,10 +1003,20 @@ impl DiscordClient {
             });
         }
         if status == 401 {
-            anyhow::bail!("search returned 401: the token is invalid or expired.");
+            return Err(TokenRejected.into());
         }
         if !(200..300).contains(&status) {
-            anyhow::bail!("search returned HTTP {status}: {}", snippet(&body));
+            let error: ApiError = serde_json::from_str(&body).unwrap_or_default();
+            return Err(HttpError {
+                method: "GET".into(),
+                path: format!("/{base_path}"),
+                status,
+                code: error.code,
+                message: error.message.unwrap_or_else(|| snippet(&body)),
+                errors: serde_json::Value::Null,
+                retry_after: None,
+            }
+            .into());
         }
 
         let raw: RawSearch = serde_json::from_str(&body)
@@ -1023,12 +1024,7 @@ impl DiscordClient {
         let messages = raw
             .messages
             .into_iter()
-            .filter_map(|group| {
-                group
-                    .iter()
-                    .find(|m| m.hit && m.author.id == params.author_id)
-                    .cloned()
-            })
+            .filter_map(|group| group.into_iter().find(|m| m["hit"] == true))
             .collect();
         Ok(SearchPage {
             messages,
@@ -1254,11 +1250,13 @@ mod identity_tests {
             DeleteOutcome::Deleted
         ));
         client
-            .search(&SearchParams {
-                channel_ids: vec!["10".into()],
-                author_id: "7".into(),
-                ..Default::default()
-            })
+            .search(
+                &SearchIn::Channel("10".into()),
+                &[
+                    ("author_id".into(), "7".into()),
+                    ("include_nsfw".into(), "true".into()),
+                ],
+            )
             .await
             .unwrap();
         assert_eq!(

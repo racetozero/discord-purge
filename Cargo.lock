@@ -532,6 +532,7 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "crossterm",
+ "csv",
  "discord-purge-core",
  "discord-purge-tui",
  "discord-purge-web",

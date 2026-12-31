@@ -22,6 +22,7 @@ path = "src/bin/discord.rs"
 anyhow.workspace = true
 clap.workspace = true
 crossterm.workspace = true
+csv.workspace = true
 discord-purge-core.workspace = true
 discord-purge-tui.workspace = true
 discord-purge-web.workspace = true

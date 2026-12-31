@@ -16,13 +16,15 @@
 //! in a row.
 
 use std::collections::{BTreeMap, HashSet};
+use std::ops::ControlFlow;
 use std::time::Duration;
 
 use anyhow::Context;
 
-use crate::api::{DiscordClient, SearchParams, is_deletable_type};
+use crate::api::{DiscordClient, SearchIn, SearchMessage, is_deletable_type};
 use crate::engine::ChannelJob;
 use crate::filter::{Filter, classify};
+use crate::query::{SearchQuery, Sort};
 use crate::selection::validate_id;
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
@@ -85,6 +87,111 @@ const MAX_OFFSET: usize = 9975;
 /// The most `channel_id` values Discord accepts in one server search.
 pub const MAX_CHANNELS: usize = 500;
 
+/// Walk every page of a search and hand each page of matches to `on_page`,
+/// with Discord's reported total. Newest-first and oldest-first walks continue
+/// past Discord's offset limit from the last ID seen; a relevance walk stops
+/// there. Returns false when the walk stopped before the reported total
+/// (empty pages from a stale index, the offset limit of a relevance walk, or
+/// `on_page` asked to stop). It sends only GET search requests.
+pub async fn walk(
+    client: &DiscordClient,
+    within: &SearchIn,
+    query: &SearchQuery,
+    delay: Duration,
+    mut on_page: impl FnMut(Vec<serde_json::Value>, i64) -> ControlFlow<()>,
+) -> anyhow::Result<bool> {
+    let newest_first = query.sort != Sort::Oldest;
+    let mut query = query.clone();
+    let mut offset = 0usize;
+    // The last ID seen: the oldest for a newest-first walk, else the newest.
+    let mut last: Option<String> = None;
+    let mut empty_pages = 0u32;
+    let mut wait_count = 0usize;
+
+    loop {
+        let mut pairs = query.to_pairs();
+        pairs.push(("offset".into(), offset.to_string()));
+        if query.include_nsfw {
+            pairs.push(("include_nsfw".into(), "true".into()));
+        }
+        let page = client.search(within, &pairs).await?;
+
+        if let Some(wait) = page.indexing {
+            // 202 (indexing) or a search 429: wait and retry the same page.
+            wait_count += 1;
+            anyhow::ensure!(
+                wait_count <= 12,
+                "Search did not become available after 12 waits. Retry later or use a data package."
+            );
+            tokio::time::sleep(wait).await;
+            continue;
+        }
+        wait_count = 0;
+        empty_pages = if page.messages.is_empty() {
+            empty_pages + 1
+        } else {
+            0
+        };
+
+        // Each page must go strictly past the last one, or paging is stuck.
+        if query.sort != Sort::Relevance {
+            let ids = page.messages.iter().filter_map(|m| m["id"].as_str());
+            let edge = if newest_first {
+                ids.min_by(|a, b| crate::filter::cmp_snowflake(a, b))
+            } else {
+                ids.max_by(|a, b| crate::filter::cmp_snowflake(a, b))
+            };
+            if let Some(edge) = edge {
+                anyhow::ensure!(
+                    last.as_deref().is_none_or(|last| {
+                        let order = crate::filter::cmp_snowflake(edge, last);
+                        if newest_first {
+                            order.is_lt()
+                        } else {
+                            order.is_gt()
+                        }
+                    }),
+                    "Search repeated a page. Retry later or use a data package to avoid an incomplete result."
+                );
+                last = Some(edge.to_string());
+            }
+        }
+        let total = page.total_results;
+        if on_page(page.messages, total).is_break() {
+            return Ok(false);
+        }
+
+        offset += PAGE_SIZE;
+        if offset as i64 >= total {
+            return Ok(true);
+        }
+        if empty_pages >= MAX_EMPTY_PAGES {
+            return Ok(false);
+        }
+        if offset > MAX_OFFSET {
+            if query.sort == Sort::Relevance {
+                return Ok(false);
+            }
+            // Discord's bounds are exclusive: continue from the last ID itself
+            // so an adjacent numeric ID is not skipped.
+            let cursor: u64 = last
+                .as_deref()
+                .and_then(crate::selection::parse_id)
+                .context(
+                    "Search reached Discord's offset limit with no message ID to continue from. Narrow the search with a date range or use a data package.",
+                )?;
+            if newest_first {
+                query.max_id = Some(cursor);
+            } else {
+                query.min_id = Some(cursor);
+            }
+            offset = 0;
+        }
+        let pace = (0.5 + rand::random::<f64>()) * EMPTY_BACKOFF.powi(empty_pages as i32);
+        tokio::time::sleep(delay.mul_f64(pace)).await;
+    }
+}
+
 /// Walk the target and return the deletable, filtered messages as per-channel
 /// jobs. It is read-only against Discord: it sends only GET search requests.
 pub async fn discover(
@@ -109,99 +216,72 @@ pub async fn discover(
         validate_id(id)?;
     }
 
-    let mut by_channel: BTreeMap<String, Vec<u64>> = BTreeMap::new();
-    let mut cursor: Option<String> = filter.before_id.map(|id| id.to_string()); // exclusive upper boundary
-    let mut offset = 0usize;
-    let mut oldest: Option<String> = None;
-    let mut empty_pages = 0u32;
-    let mut seen = HashSet::new();
-    let mut wait_count = 0usize;
-
-    let complete = loop {
-        let params = SearchParams {
-            guild_id: config.guild_id.clone(),
-            channel_ids: config.channel_ids.clone(),
-            author_id: config.author_id.clone(),
-            min_id: filter.after_id.map(|id| id.to_string()),
-            max_id: cursor.clone(),
-            offset,
-        };
-        let page = client.search(&params).await?;
-
-        if let Some(wait) = page.indexing {
-            // 202 (indexing) or a search 429: wait and retry the same page.
-            wait_count += 1;
-            anyhow::ensure!(
-                wait_count <= 12,
-                "Search did not become available after 12 waits. Retry later or use a data package."
-            );
-            tokio::time::sleep(wait).await;
-            continue;
-        }
-        wait_count = 0;
-        empty_pages = if page.messages.is_empty() {
-            empty_pages + 1
-        } else {
-            0
-        };
-
-        // Each page must be strictly older than the last one, or paging is stuck.
-        if let Some(page_oldest) = page
-            .messages
-            .iter()
-            .map(|message| &message.id)
-            .min_by(|a, b| crate::filter::cmp_snowflake(a, b))
-        {
-            anyhow::ensure!(
-                oldest
-                    .as_ref()
-                    .is_none_or(|o| crate::filter::cmp_snowflake(page_oldest, o).is_lt()),
-                "Search repeated a page. Retry later or use a data package to avoid an incomplete result."
-            );
-            oldest = Some(page_oldest.clone());
-        }
-        for message in &page.messages {
-            if !is_deletable_type(message.kind, message.pinned, config.include_pinned) {
-                continue;
-            }
-            if !seen.insert(message.id.clone()) {
-                continue;
-            }
-            // Text, type, and date filters are local, so they work the same as
-            // for a package. Discord search token matching would be different.
-            let kind = classify(
-                &message.content,
-                message.attachments.iter().map(|a| a.filename.as_str()),
-            );
-            let Some(id) =
-                (message.id.parse().ok()).filter(|&id| filter.keep(id, &message.content, kind))
-            else {
-                continue;
-            };
-            by_channel
-                .entry(message.channel_id.clone())
-                .or_default()
-                .push(id);
-        }
-
-        offset += PAGE_SIZE;
-        if offset as i64 >= page.total_results {
-            break true;
-        }
-        if empty_pages >= MAX_EMPTY_PAGES {
-            break false;
-        }
-        if offset > MAX_OFFSET {
-            // Discord max_id is exclusive: continue from the oldest ID itself so
-            // an adjacent numeric ID is not skipped.
-            cursor = Some(oldest.clone().context(
-                "Search reached Discord's offset limit with no message ID to continue from. Narrow the search with a date range or use a data package.",
-            )?);
-            offset = 0;
-        }
-        let pace = (0.5 + rand::random::<f64>()) * EMPTY_BACKOFF.powi(empty_pages as i32);
-        tokio::time::sleep(config.search_delay.mul_f64(pace)).await;
+    let within = match &config.guild_id {
+        Some(guild) => SearchIn::Guild(guild.clone()),
+        None => SearchIn::Channel(config.channel_ids[0].clone()),
     };
+    // Search only the signed-in user's messages, newest first.
+    let query = SearchQuery {
+        author_id: vec![config.author_id.clone()],
+        channel_id: if config.guild_id.is_some() {
+            config.channel_ids.clone()
+        } else {
+            Vec::new()
+        },
+        min_id: filter.after_id,
+        max_id: filter.before_id,
+        include_nsfw: true,
+        ..Default::default()
+    };
+
+    let mut by_channel: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+    let mut seen = HashSet::new();
+    let mut invalid = None;
+    let complete = walk(
+        client,
+        &within,
+        &query,
+        config.search_delay,
+        |messages, _| {
+            for value in messages {
+                let message: SearchMessage = match serde_json::from_value(value) {
+                    Ok(message) => message,
+                    Err(error) => {
+                        invalid = Some(error);
+                        return ControlFlow::Break(());
+                    }
+                };
+                // The search asked for this author, but a run must never touch
+                // another account's message, so check each hit again.
+                if message.author.id != config.author_id
+                    || !is_deletable_type(message.kind, message.pinned, config.include_pinned)
+                    || !seen.insert(message.id.clone())
+                {
+                    continue;
+                }
+                // Text, type, and date filters are local, so they work the same as
+                // for a package. Discord search token matching would be different.
+                let kind = classify(
+                    &message.content,
+                    message.attachments.iter().map(|a| a.filename.as_str()),
+                );
+                let Some(id) =
+                    (message.id.parse().ok()).filter(|&id| filter.keep(id, &message.content, kind))
+                else {
+                    continue;
+                };
+                by_channel
+                    .entry(message.channel_id.clone())
+                    .or_default()
+                    .push(id);
+            }
+            ControlFlow::Continue(())
+        },
+    )
+    .await?;
+    if let Some(error) = invalid {
+        anyhow::bail!("could not parse search response: {error}");
+    }
 
     let jobs = by_channel
         .into_iter()

@@ -79,6 +79,10 @@ enum Command {
     /// Messages: list, get, send, edit, delete, pin, unpin, pins, react, unreact, reactions, typing.
     #[command(subcommand)]
     Message(crate::resources::MessageCommand),
+    /// Find messages with Discord's search filters: words, author, mentions, has, pinned, channel, dates, and more.
+    Search(crate::search_cmd::SearchArgs),
+    /// Save messages (and their files) from a channel, DM, or server to a folder.
+    Export(crate::search_cmd::ExportArgs),
     /// Send any request to the Discord API: discord api get /users/@me
     Api(crate::resources::ApiArgs),
     /// Prepare process headers in the private identity cache.
@@ -258,6 +262,8 @@ async fn dispatch(argv: Vec<String>) -> anyhow::Result<Exit> {
         Command::Channel(command) => crate::resources::channel(command, &ctx).await?,
         Command::Dm(command) => crate::resources::dm(command, &ctx).await?,
         Command::Message(command) => crate::resources::message(command, &ctx).await?,
+        Command::Search(args) => crate::search_cmd::search(args, &ctx).await?,
+        Command::Export(args) => crate::search_cmd::export(args, &ctx).await?,
         Command::Api(args) => crate::resources::api(args, &ctx).await?,
         Command::Identity { check } => {
             let path = crate::legacy::identity(check).await?;
