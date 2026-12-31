@@ -249,6 +249,101 @@ pub struct SearchArgs {
     /// Typical seconds between search pages.
     #[arg(long, default_value_t = 1.0)]
     page_delay: f64,
+    /// Also return the N messages before and after each match, from every author (0 to 49).
+    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=49))]
+    context: u8,
+}
+
+/// The `n` messages before and after each hit, from every author, oldest
+/// first. Each message gets `hit` and `context_of` (the hit IDs it surrounds).
+/// Returns the messages and the number of `around` requests sent.
+///
+/// Hits are visited oldest first in each channel. A hit that an earlier window
+/// already holds with `n` messages on each side needs no request. The
+/// neighbors come from the sorted union of a channel's windows: each hit's own
+/// window holds all its true neighbors, so the union cannot hide one.
+async fn surround(
+    client: &DiscordClient,
+    hits: &[MessageRef],
+    n: usize,
+) -> anyhow::Result<(Vec<Value>, usize)> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut by_channel: BTreeMap<&str, BTreeSet<u64>> = BTreeMap::new();
+    for (channel, id) in hits {
+        by_channel.entry(channel).or_default().insert(*id);
+    }
+    let mut out = Vec::new();
+    let mut requests = 0;
+    for (channel, hit_ids) in by_channel {
+        let mut fetched: BTreeMap<u64, Value> = BTreeMap::new();
+        let mut windows: Vec<(u64, u64)> = Vec::new();
+        for &hit in &hit_ids {
+            let covered = windows.iter().any(|&(low, high)| {
+                (low..=high).contains(&hit)
+                    && fetched.range(low..hit).count() >= n
+                    && fetched.range(hit + 1..=high).count() >= n
+            });
+            if covered {
+                continue;
+            }
+            let page = client
+                .call(
+                    Method::GET,
+                    &format!("channels/{channel}/messages"),
+                    &[
+                        ("around".to_string(), hit.to_string()),
+                        ("limit".to_string(), (2 * n + 1).to_string()),
+                    ],
+                    &Body::None,
+                )
+                .await?;
+            requests += 1;
+            let ids: Vec<u64> = page
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|m| Some((m["id"].as_str().and_then(parse_id)?, m.clone())))
+                .map(|(id, message)| {
+                    fetched.insert(id, message);
+                    id
+                })
+                .collect();
+            if let (Some(&low), Some(&high)) = (ids.iter().min(), ids.iter().max()) {
+                windows.push((low, high));
+            }
+        }
+        let order: Vec<u64> = fetched.keys().copied().collect();
+        let mut context_of: BTreeMap<u64, Vec<String>> = BTreeMap::new();
+        for &hit in &hit_ids {
+            let Ok(at) = order.binary_search(&hit) else {
+                continue;
+            };
+            for &id in &order[at.saturating_sub(n)..(at + n + 1).min(order.len())] {
+                context_of.entry(id).or_default().push(hit.to_string());
+            }
+        }
+        for (id, hits_around) in context_of {
+            let mut message = fetched.remove(&id).unwrap_or_default();
+            message["hit"] = hit_ids.contains(&id).into();
+            message["context_of"] = hits_around.into();
+            out.push(message);
+        }
+    }
+    out.sort_by_key(|m| m["id"].as_str().and_then(parse_id));
+    Ok((out, requests))
+}
+
+/// The (channel ID, message ID) of each message.
+fn hit_refs(messages: &[Value]) -> Vec<MessageRef> {
+    messages
+        .iter()
+        .filter_map(|m| {
+            Some((
+                m["channel_id"].as_str()?.to_string(),
+                m["id"].as_str().and_then(parse_id)?,
+            ))
+        })
+        .collect()
 }
 
 fn delay(seconds: f64) -> anyhow::Result<Duration> {
@@ -271,24 +366,46 @@ pub async fn search(args: SearchArgs, ctx: &Ctx) -> anyhow::Result<()> {
     } else {
         args.limit.max(1)
     };
-    let mut rows = Vec::new();
+    let mut found = Vec::new();
     let mut total = 0;
     let complete = walk(&client, &within, &query, delay, |hits, reported| {
         total = reported;
         for hit in hits.into_iter().filter(|hit| keep(&local, hit)) {
-            rows.push(shaped(hit, args.guild.as_deref(), ctx.raw));
-            if rows.len() >= limit {
+            found.push(hit);
+            if found.len() >= limit {
                 return ControlFlow::Break(());
             }
         }
         ControlFlow::Continue(())
     })
     .await?;
-    let meta = json!({
+    let hits = found.len();
+    let mut meta = json!({
         "total_results": total,
         "complete": complete,
-        "hint": (!complete).then(|| format!("Showing {} of about {total} result(s). Use --limit N or --all for more.", rows.len())),
+        "hint": (!complete).then(|| format!("Showing {hits} of about {total} result(s). Use --limit N or --all for more.")),
     });
+    let rows: Vec<Value> = if args.context > 0 {
+        let (messages, requests) =
+            surround(&client, &hit_refs(&found), args.context.into()).await?;
+        meta["hits"] = hits.into();
+        meta["context_requests"] = requests.into();
+        messages
+            .into_iter()
+            .map(|message| {
+                let (hit, around) = (message["hit"].clone(), message["context_of"].clone());
+                let mut row = shaped(message, args.guild.as_deref(), ctx.raw);
+                row["hit"] = hit;
+                row["context_of"] = around;
+                row
+            })
+            .collect()
+    } else {
+        found
+            .into_iter()
+            .map(|hit| shaped(hit, args.guild.as_deref(), ctx.raw))
+            .collect()
+    };
     ctx.out.list(
         rows,
         &[
@@ -344,12 +461,19 @@ pub struct ExportArgs {
     /// Typical seconds between search pages.
     #[arg(long, default_value_t = 1.0)]
     page_delay: f64,
+    /// Also save the N messages before and after each match, from every
+    /// author, to context.<format> (0 to 49; needs a search filter).
+    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=49))]
+    context: u8,
 }
+
+/// A message by (channel ID, message ID).
+type MessageRef = (String, u64);
 
 /// One file to fetch: its URL, where to save it, and its size when known.
 type FileJob = (String, PathBuf, Option<u64>);
 
-const CSV_HEADERS: [&str; 8] = [
+const CSV_HEADERS: [&str; 10] = [
     "id",
     "channel_id",
     "timestamp",
@@ -358,6 +482,8 @@ const CSV_HEADERS: [&str; 8] = [
     "content",
     "attachments",
     "url",
+    "hit",
+    "context_of",
 ];
 
 /// Writes messages as they arrive, and remembers the files to fetch.
@@ -371,11 +497,35 @@ struct Sink {
     root: PathBuf,
     guild: Option<String>,
     agent: bool,
+    /// (channel ID, message ID) of every message written.
+    written: Vec<MessageRef>,
 }
 
 impl Sink {
+    fn create(file: &Path, args: &ExportArgs, agent: bool) -> anyhow::Result<Self> {
+        Ok(Self {
+            format: args.file_format,
+            writer: std::io::BufWriter::new(std::fs::File::create(file)?),
+            all: Vec::new(),
+            count: 0,
+            download: args.download,
+            files: Vec::new(),
+            root: args.out.clone(),
+            guild: args.guild.clone(),
+            agent,
+            written: Vec::new(),
+        })
+    }
+
     fn push(&mut self, message: Value) -> anyhow::Result<()> {
-        let message = shaped(message, self.guild.as_deref(), true);
+        self.written
+            .extend(hit_refs(std::slice::from_ref(&message)));
+        let (hit, around) = (message["hit"].clone(), message["context_of"].clone());
+        let mut message = shaped(message, self.guild.as_deref(), true);
+        if !hit.is_null() {
+            message["hit"] = hit;
+            message["context_of"] = around;
+        }
         self.plan_files(&message);
         match self.format {
             ExportFormat::Ndjson => writeln!(self.writer, "{}", serde_json::to_string(&message)?)?,
@@ -407,6 +557,17 @@ impl Sink {
                     text("content"),
                     attachments,
                     text("url"),
+                    message["hit"]
+                        .as_bool()
+                        .map(|hit| hit.to_string())
+                        .unwrap_or_default(),
+                    message["context_of"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" "),
                 ])?;
                 csv.flush()?;
             }
@@ -463,7 +624,7 @@ impl Sink {
         }
     }
 
-    fn finish(mut self) -> anyhow::Result<(usize, Vec<FileJob>)> {
+    fn finish(mut self) -> anyhow::Result<(usize, Vec<FileJob>, Vec<MessageRef>)> {
         if self.format == ExportFormat::Json {
             serde_json::to_writer_pretty(&mut self.writer, &self.all)?;
             writeln!(self.writer)?;
@@ -475,7 +636,7 @@ impl Sink {
         if !self.agent && self.count >= 100 {
             eprintln!();
         }
-        Ok((self.count, self.files))
+        Ok((self.count, self.files, self.written))
     }
 }
 
@@ -575,25 +736,20 @@ pub async fn export(args: ExportArgs, ctx: &Ctx) -> anyhow::Result<()> {
             args.out.display()
         ))
     })?;
-    let name = match args.file_format {
-        ExportFormat::Ndjson => "messages.ndjson",
-        ExportFormat::Json => "messages.json",
-        ExportFormat::Csv => "messages.csv",
-    };
-    let file = args.out.join(name);
-    let mut sink = Sink {
-        format: args.file_format,
-        writer: std::io::BufWriter::new(std::fs::File::create(&file)?),
-        all: Vec::new(),
-        count: 0,
-        download: args.download,
-        files: Vec::new(),
-        root: args.out.clone(),
-        guild: args.guild.clone(),
-        agent: ctx.out.agent,
-    };
-    let mut skipped_channels = Vec::new();
     let use_search = query.filters();
+    if args.context > 0 && !use_search {
+        anyhow::bail!(Invalid(
+            "You used --context without a search filter. Without a filter, export saves full history, which already holds every surrounding message. Add a filter such as --from or --content, or remove --context.".into()
+        ));
+    }
+    let extension = match args.file_format {
+        ExportFormat::Ndjson => "ndjson",
+        ExportFormat::Json => "json",
+        ExportFormat::Csv => "csv",
+    };
+    let file = args.out.join(format!("messages.{extension}"));
+    let mut sink = Sink::create(&file, &args, ctx.out.agent)?;
+    let mut skipped_channels = Vec::new();
     let complete = if use_search {
         // Discord's index: one search per place.
         let places: Vec<SearchIn> = match (&args.guild, args.channel.as_slice()) {
@@ -688,9 +844,29 @@ pub async fn export(args: ExportArgs, ctx: &Ctx) -> anyhow::Result<()> {
         }
         complete
     };
-    let (messages, files) = sink.finish()?;
+    let (messages, mut files, hits) = sink.finish()?;
+    let mut context = Value::Null;
+    if args.context > 0 {
+        let (around, requests) = surround(&client, &hits, args.context.into()).await?;
+        let context_file = args.out.join(format!("context.{extension}"));
+        let mut context_sink = Sink::create(&context_file, &args, ctx.out.agent)?;
+        for message in around {
+            context_sink.push(message)?;
+        }
+        let (count, context_files, _) = context_sink.finish()?;
+        // The hits' files are already planned.
+        let mut planned: std::collections::HashSet<PathBuf> =
+            files.iter().map(|(_, path, _)| path.clone()).collect();
+        files.extend(
+            context_files
+                .into_iter()
+                .filter(|(_, path, _)| planned.insert(path.clone())),
+        );
+        context = json!({"messages": count, "file": context_file, "requests": requests});
+    }
     let (saved, skipped, failed) = download(files, ctx.out.agent).await;
     let summary = json!({
+        "context": context,
         "messages": messages,
         "file": file,
         "files": saved,
@@ -713,6 +889,12 @@ pub async fn export(args: ExportArgs, ctx: &Ctx) -> anyhow::Result<()> {
             }
         }
         text.push('.');
+        if let Some(count) = s["context"]["messages"].as_u64() {
+            text.push_str(&format!(
+                "\nSaved {count} message(s) with their surroundings to {}.",
+                Path::new(s["context"]["file"].as_str().unwrap_or_default()).display()
+            ));
+        }
         if let Some(failed) = s["failed_files"].as_array().filter(|f| !f.is_empty()) {
             text.push_str(&format!("\n{} file(s) failed; run the export again to retry them.", failed.len()));
         }

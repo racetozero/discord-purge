@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- `--context N` on `discord search` and `discord export` adds the N messages
+  before and after each match, from every author. Export writes them to
+  `context.ndjson` (or `.json`, `.csv`) and downloads their files with
+  `--download`. CSV files gain `hit` and `context_of` columns.
+
 ## 0.0.5 - 2026-12-31
 
 ### Added

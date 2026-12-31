@@ -834,3 +834,113 @@ async fn export_saves_history_and_only_the_requested_files_without_the_token() {
     assert_eq!(table.lines().count(), 5);
     assert!(table.starts_with("id,channel_id,timestamp,author_id,author,content,attachments,url"));
 }
+
+/// Channel 30 holds messages 1 to 100; a search in server 2 finds 50, 52, and 90.
+fn context_api(seen: &Seen) -> Response {
+    let host = seen.headers["host"].to_str().unwrap().to_string();
+    let message = |id: u64| {
+        let hit = [50, 52, 90].contains(&id);
+        let author = if id % 2 == 0 { "7" } else { "8" };
+        json!({"id": id.to_string(), "channel_id": "30", "type": 0, "content": format!("message {id}"),
+               "hit": hit, "author": {"id": author, "username": "someone"},
+               "attachments": [{"filename": "a.png", "content_type": "image/png", "size": 1,
+                                "url": format!("http://{host}/files/{id}.png")}]})
+    };
+    match (seen.method.as_str(), seen.path.as_str()) {
+        ("GET", "/v9/users/@me") => me(),
+        ("GET", "/v9/guilds/2/messages/search") => ok(json!({"total_results": 3,
+            "messages": [[message(90)], [message(52)], [message(50)]]})),
+        ("GET", "/v9/channels/30/messages") => {
+            let around: u64 = seen.param("around")[0].parse().unwrap();
+            let half = seen.param("limit")[0].parse::<u64>().unwrap() / 2;
+            let ids = (around.saturating_sub(half).max(1)..=(around + half).min(100)).rev();
+            ok(Value::Array(ids.map(message).collect()))
+        }
+        ("GET", path) if path.starts_with("/files/") => b"x".to_vec().into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[tokio::test]
+async fn context_adds_surrounding_messages_with_few_requests() {
+    let mock = Mock::start(context_api).await;
+    let home = Home::new();
+    let out = home.path().join("dump");
+    let filter = [
+        "--guild",
+        "2",
+        "--from",
+        "7",
+        "--context",
+        "3",
+        "--page-delay",
+        "0",
+    ];
+    let mut args = vec![
+        "--agent",
+        "export",
+        "--out",
+        out.to_str().unwrap(),
+        "--download",
+        "images",
+    ];
+    args.extend(filter);
+    let run = home.discord(&mock, &args).await;
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let summary = run.envelope()["data"].clone();
+    assert_eq!(summary["messages"], 3);
+    assert_eq!(summary["context"]["messages"], 16);
+    assert_eq!(
+        summary["context"]["requests"], 3,
+        "52 needs its own window, 50's has one message after it"
+    );
+    assert_eq!(
+        summary["files"], 16,
+        "the files of hits and surrounding messages, each once"
+    );
+
+    let context: Vec<Value> = std::fs::read_to_string(out.join("context.ndjson"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let ids: Vec<&str> = context.iter().map(|m| m["id"].as_str().unwrap()).collect();
+    let expected: Vec<String> = (47..=55)
+        .chain(87..=93)
+        .map(|id: u64| id.to_string())
+        .collect();
+    assert_eq!(ids, expected, "oldest first, no duplicates");
+    let hits: Vec<&str> = context
+        .iter()
+        .filter(|m| m["hit"] == true)
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(hits, ["50", "52", "90"]);
+    let shared = context.iter().find(|m| m["id"] == "51").unwrap();
+    assert_eq!(shared["context_of"], json!(["50", "52"]));
+
+    let mut search = vec!["--agent", "search"];
+    search.extend(filter);
+    let rows = home.discord(&mock, &search).await.envelope();
+    assert_eq!(rows["meta"]["count"], 16);
+    assert_eq!(rows["meta"]["hits"], 3);
+    assert_eq!(rows["data"][3]["hit"], true);
+
+    let history = home
+        .discord(
+            &mock,
+            &[
+                "--agent",
+                "export",
+                "--channel",
+                "30",
+                "--context",
+                "3",
+                "--out",
+                out.to_str().unwrap(),
+            ],
+        )
+        .await;
+    assert_eq!(history.code, 3);
+    assert_eq!(history.envelope()["error"]["code"], "invalid");
+}

@@ -287,6 +287,17 @@ writes `messages.ndjson` (or `.json`, `.csv`) and puts files in
 `files/<channel>/`. File downloads go to Discord's file servers without your
 token. Run the same export again to fetch files that failed.
 
+Add `--context N` (up to 49) to also save the N messages before and after each
+match, from every author, to `context.ndjson`. Each message there has `hit`
+(true for a match) and `context_of` (the matches it surrounds). With
+`--download`, their files are saved too. `discord search --context N` prints
+the same rows. Context needs a search filter, and costs about one request per
+match; matches that sit close together share one request.
+
+```bash
+discord export --guild 81384788765712384 --from 1234 --content release --context 10 --out ./dump
+```
+
 ### Agent mode
 
 Add `--agent` (or set `DISCORD_AGENT=1`) for programs and AI agents. Each

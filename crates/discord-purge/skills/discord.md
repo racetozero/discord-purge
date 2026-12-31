@@ -65,6 +65,8 @@ Filters (repeat list flags; prefix `-` to exclude where shown):
 
 With any Discord filter, export uses search; without one it reads full history (for `--guild`, every text channel the account can read). It writes `DIR/messages.ndjson` (Discord's full objects plus a `url` jump link) and files to `DIR/files/CHANNEL/`. A second run into the same folder keeps files that are already saved.
 
+Add `--context N` (0 to 49) to `export` or `search` for the N messages before and after each match, from every author. Export writes them to `DIR/context.ndjson`; each message has `hit` (true for a match) and `context_of` (the IDs of the matches it surrounds). It needs a search filter and sends about one request per match.
+
 ## Purge (delete the user's own messages)
 
 `discord purge` deletes only the token owner's own messages. In agent mode it always runs headless and defaults to a dry run:
