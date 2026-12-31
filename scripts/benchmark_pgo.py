@@ -56,7 +56,7 @@ class Report(TypedDict):
 def benchmark(baseline: Path, optimized: Path, samples: int, warmups: int) -> Report:
     environment: dict[str, str] = dict(os.environ)
     results: list[WorkloadResult] = []
-    with tempfile.TemporaryDirectory(prefix="discord-purge-benchmark-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="discord-toolkit-benchmark-") as temporary:
         fixture = Path(temporary)
         child = fixture_environment(environment, fixture)
         rows: list[dict[str, str]] = [

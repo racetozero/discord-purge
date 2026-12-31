@@ -1,0 +1,22 @@
+[package]
+name = "discord-toolkit-tui"
+description = "Terminal interface for discord-purge."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+crossterm.workspace = true
+discord-toolkit-core.workspace = true
+futures.workspace = true
+ratatui.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+serde_json.workspace = true

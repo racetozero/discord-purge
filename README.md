@@ -1,9 +1,9 @@
-# discord-purge
+# discord-toolkit
 
-[![CI](https://github.com/racetozero/discord-purge/actions/workflows/ci.yml/badge.svg)](https://github.com/racetozero/discord-purge/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/racetozero/discord-purge?sort=semver)](https://github.com/racetozero/discord-purge/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/racetozero/discord-purge/total)](https://github.com/racetozero/discord-purge/releases)
-[![Homebrew](<https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fracetozero%2Fhomebrew-tap%2Fmain%2FFormula%2Fdiscord-purge.rb&search=version%20%22(%5B%5E%22%5D%2B)%22&replace=v%241&label=Homebrew&logo=homebrew>)](https://github.com/racetozero/homebrew-tap/blob/main/Formula/discord-purge.rb)
+[![CI](https://github.com/racetozero/discord-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/racetozero/discord-toolkit/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/racetozero/discord-toolkit?sort=semver)](https://github.com/racetozero/discord-toolkit/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/racetozero/discord-toolkit/total)](https://github.com/racetozero/discord-toolkit/releases)
+[![Homebrew](<https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fracetozero%2Fhomebrew-tap%2Fmain%2FFormula%2Fdiscord-toolkit.rb&search=version%20%22(%5B%5E%22%5D%2B)%22&replace=v%241&label=Homebrew&logo=homebrew>)](https://github.com/racetozero/homebrew-tap/blob/main/Formula/discord-toolkit.rb)
 [![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](rust-toolchain.toml)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-informational)](#install)
 [![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success)](https://github.com/rust-secure-code/safety-dance)
@@ -12,16 +12,21 @@
 
 <img width="1822" height="1180" alt="image" src="https://github.com/user-attachments/assets/c52c9439-7dc4-4edc-83ca-8add8e06b829" />
 
-Delete your own Discord messages, safely and at a pace Discord accepts.
+Use your Discord account from the shell, and delete your own messages safely
+and at a pace Discord accepts.
 
-discord-purge is one native app with three interfaces: a terminal UI, a local
-web panel, and a plain command for scripts. Every run starts as a preview.
-Nothing is deleted until you review the exact scope and confirm it.
+discord-toolkit installs two commands:
 
-The release also installs `discord`, a general command for your account: read,
-send, search, and export messages, with an agent mode and a read-only mode.
-`discord purge` is the same tool as `discord-purge`. See
-[The `discord` command](#the-discord-command).
+- `discord` reads, sends, searches, and exports messages, with an agent mode
+  for AI agents and a read-only mode. See
+  [The `discord` command](#the-discord-command).
+- `discord-purge` deletes your own messages, with a terminal UI, a local web
+  panel, and a plain command for scripts. Every run starts as a preview.
+  Nothing is deleted until you review the exact scope and confirm it.
+  `discord purge` is the same tool.
+
+The project was named discord-purge up to 0.0.5. The old GitHub address
+redirects here, and the `discord-purge` command keeps its flags and output.
 
 > [!CAUTION]
 > Automation of a user account is against Discord's Terms of Service, and
@@ -33,6 +38,8 @@ send, search, and export messages, with an agent mode and a read-only mode.
 > Deleted messages cannot be restored.
 
 ## Why discord-purge
+
+`discord-purge` (and `discord purge`) is the deletion tool:
 
 - **See before you delete.** Each run starts with a preview of the scope and
   the number of matched messages.
@@ -51,13 +58,13 @@ send, search, and export messages, with an agent mode and a read-only mode.
 macOS and Linux:
 
 ```bash
-curl -LsSf https://raw.githubusercontent.com/racetozero/discord-purge/main/install.sh | sh
+curl -LsSf https://raw.githubusercontent.com/racetozero/discord-toolkit/main/install.sh | sh
 ```
 
 Windows, including ARM64:
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/racetozero/discord-purge/main/install.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/racetozero/discord-toolkit/main/install.ps1 | iex"
 ```
 
 The installer selects the correct release, verifies its SHA-256 checksum, and
@@ -78,14 +85,18 @@ discord-purge update   # or: discord update
 The update replaces both commands. On 0.0.4 or older, `discord-purge update`
 updates only `discord-purge`; run the installer again to get `discord` too.
 
+The installers read `DISCORD_TOOLKIT_VERSION`, `DISCORD_TOOLKIT_TARGET`, and
+`DISCORD_TOOLKIT_INSTALL_DIR` (the older `DISCORD_PURGE_*` names still work).
+
 Homebrew on macOS and Linux:
 
 ```bash
-brew install racetozero/tap/discord-purge
+brew install racetozero/tap/discord-toolkit
 ```
 
 Homebrew owns this copy, so update it with
-`brew upgrade racetozero/tap/discord-purge` instead of `discord-purge update`.
+`brew upgrade racetozero/tap/discord-toolkit` instead of `discord update`. The
+formula was named `discord-purge` up to 0.0.5, and Homebrew follows the rename.
 
 ## Start in two commands
 

@@ -1,17 +1,17 @@
 [workspace]
 resolver = "3"
 members = [
-  "crates/discord-purge",
-  "crates/discord-purge-core",
-  "crates/discord-purge-tui",
-  "crates/discord-purge-web",
+  "crates/discord-toolkit",
+  "crates/discord-toolkit-core",
+  "crates/discord-toolkit-tui",
+  "crates/discord-toolkit-web",
 ]
 
 [workspace.package]
 version = "0.0.5"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/racetozero/discord-purge"
+repository = "https://github.com/racetozero/discord-toolkit"
 
 [workspace.dependencies]
 anyhow = "1"
@@ -24,9 +24,9 @@ csv = "1"
 dirs = "7"
 # The zlib-rs backend inflates package ZIP files faster than miniz_oxide.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-discord-purge-core = { path = "crates/discord-purge-core", version = "0.0.5" }
-discord-purge-tui = { path = "crates/discord-purge-tui", version = "0.0.5" }
-discord-purge-web = { path = "crates/discord-purge-web", version = "0.0.5" }
+discord-toolkit-core = { path = "crates/discord-toolkit-core", version = "0.0.5" }
+discord-toolkit-tui = { path = "crates/discord-toolkit-tui", version = "0.0.5" }
+discord-toolkit-web = { path = "crates/discord-toolkit-web", version = "0.0.5" }
 futures = "0.3"
 iana-time-zone = "0.1"
 open = "5"

@@ -19,9 +19,10 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# The archive name. Every release ships both commands: the general `discord`
+# client and the original `discord-purge`, the same program as `discord purge`.
+ARCHIVE = "discord-toolkit"
 APP = "discord-purge"
-# Every release ships both commands: the general `discord` client and the
-# original `discord-purge`, which is the same program as `discord purge`.
 BINARIES = (APP, "discord")
 TARGETS = (
     "aarch64-apple-darwin", "x86_64-apple-darwin",
@@ -96,7 +97,7 @@ def train(binary: Path, environment: dict[str, str], profiles: Path) -> None:
     """Exercise actual CLI parsing, JSON/CSV packages, filters, and previews
     through both commands. `binary` is discord-purge; discord is beside it."""
     discord = binary.with_name("discord" + binary.suffix)
-    with tempfile.TemporaryDirectory(prefix="discord-purge-training-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="discord-toolkit-training-") as temporary:
         fixture = Path(temporary)
         child = fixture_environment(environment, fixture) | {
             "LLVM_PROFILE_FILE": str(profiles / "training-%m-%p.profraw"),
@@ -134,7 +135,7 @@ def parse_hot_count(summary: str) -> int:
 def package(binaries: list[Path], target: str, output: Path, version: str, pgo: bool) -> Path:
     """Write the public binaries, license, and README without local metadata."""
     output.mkdir(parents=True, exist_ok=True)
-    name = f"{APP}-{target}"
+    name = f"{ARCHIVE}-{target}"
     files = [*binaries, ROOT / "LICENSE", ROOT / "README.md"]
     archive = output / (name + (".zip" if "windows" in target else ".tar.gz"))
     if archive.suffix == ".zip":

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Changed
+
+- The project is now discord-toolkit (`racetozero/discord-toolkit`). The
+  commands keep their names (`discord`, `discord-purge`), and the saved token,
+  progress, and `DISCORD_PURGE_STATE_DIR` stay as they were.
+- Release archives are `discord-toolkit-<target>`, the Homebrew formula is
+  `discord-toolkit` (renamed from `discord-purge`), and the installers read
+  `DISCORD_TOOLKIT_*` variables. The old `DISCORD_PURGE_*` installer variables
+  still work.
+
 ### Added
 
 - `--context N` on `discord search` and `discord export` adds the N messages

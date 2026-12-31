@@ -6,7 +6,7 @@ import re
 import sys
 from pathlib import Path
 
-REPOSITORY = "racetozero/discord-purge"
+REPOSITORY = "racetozero/discord-toolkit"
 # Homebrew does not pick a libc variant, and the glibc builds need a recent
 # glibc, so Linux uses the static musl builds.
 TARGETS = {
@@ -15,7 +15,7 @@ TARGETS = {
     "LINUX_ARM": "aarch64-unknown-linux-musl",
     "LINUX_INTEL": "x86_64-unknown-linux-musl",
 }
-TEMPLATE = '''class DiscordPurge < Formula
+TEMPLATE = '''class DiscordToolkit < Formula
   desc "Use your Discord account from the shell, and delete your own messages"
   homepage "https://github.com/{repository}"
   version "{version}"
@@ -60,7 +60,7 @@ def formula(tag: str, artifacts: Path) -> str:
         raise RuntimeError(f"The release tag is {tag!r}. Use a tag such as v1.2.3.")
     values: dict[str, str] = {"repository": REPOSITORY, "version": tag.removeprefix("v")}
     for key, target in TARGETS.items():
-        archive = f"discord-purge-{target}.tar.gz"
+        archive = f"discord-toolkit-{target}.tar.gz"
         checksum_file = artifacts / f"{archive}.sha256"
         if not checksum_file.is_file():
             raise RuntimeError(f"{checksum_file} is missing. Publish the formula only after every target builds.")

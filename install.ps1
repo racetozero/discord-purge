@@ -1,17 +1,19 @@
+# Releases up to 0.0.5 named these variables DISCORD_PURGE_*, and their
+# `update` command still sets them, so the old names keep working.
 [CmdletBinding()]
 param(
-    [string]$Version = $env:DISCORD_PURGE_VERSION,
-    [string]$Target = $env:DISCORD_PURGE_TARGET,
-    [string]$InstallDirectory = $env:DISCORD_PURGE_INSTALL_DIR,
-    [string]$Repository = $env:DISCORD_PURGE_REPOSITORY,
-    [string]$ReleasesUrl = $env:DISCORD_PURGE_RELEASES_URL
+    [string]$Version = $(if ($env:DISCORD_TOOLKIT_VERSION) { $env:DISCORD_TOOLKIT_VERSION } else { $env:DISCORD_PURGE_VERSION }),
+    [string]$Target = $(if ($env:DISCORD_TOOLKIT_TARGET) { $env:DISCORD_TOOLKIT_TARGET } else { $env:DISCORD_PURGE_TARGET }),
+    [string]$InstallDirectory = $(if ($env:DISCORD_TOOLKIT_INSTALL_DIR) { $env:DISCORD_TOOLKIT_INSTALL_DIR } else { $env:DISCORD_PURGE_INSTALL_DIR }),
+    [string]$Repository = $(if ($env:DISCORD_TOOLKIT_REPOSITORY) { $env:DISCORD_TOOLKIT_REPOSITORY } else { $env:DISCORD_PURGE_REPOSITORY }),
+    [string]$ReleasesUrl = $(if ($env:DISCORD_TOOLKIT_RELEASES_URL) { $env:DISCORD_TOOLKIT_RELEASES_URL } else { $env:DISCORD_PURGE_RELEASES_URL })
 )
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 3.0
 
 function Fail([string]$Message) {
-    throw "discord-purge installer: $Message"
+    throw "discord-toolkit installer: $Message"
 }
 
 function Normalize-Tag([string]$Requested) {
@@ -38,14 +40,15 @@ function Receive-File([string]$Source, [string]$Destination) {
         return
     }
     if ($Uri.Scheme -ne "https") {
-        Fail "the release URL $Source is not https or file. Set DISCORD_PURGE_RELEASES_URL to an https:// or file:// URL"
+        Fail "the release URL $Source is not https or file. Set DISCORD_TOOLKIT_RELEASES_URL to an https:// or file:// URL"
     }
     Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $Destination
 }
 
 try {
-    if (-not $Repository) {
-        $Repository = "racetozero/discord-purge"
+    # The repository was renamed from discord-purge; GitHub redirects the old name.
+    if (-not $Repository -or $Repository -eq "racetozero/discord-purge") {
+        $Repository = "racetozero/discord-toolkit"
     }
     $UseGitHubCli = Test-GitHubCli
     if (-not $ReleasesUrl) {
@@ -58,8 +61,8 @@ try {
             if ($LASTEXITCODE -ne 0 -or -not $Version) {
                 Fail "could not find the latest release with gh"
             }
-        } elseif ($env:DISCORD_PURGE_RELEASES_URL) {
-            Fail "set DISCORD_PURGE_VERSION when DISCORD_PURGE_RELEASES_URL is set"
+        } elseif ($env:DISCORD_TOOLKIT_RELEASES_URL -or $env:DISCORD_PURGE_RELEASES_URL) {
+            Fail "set DISCORD_TOOLKIT_VERSION when DISCORD_TOOLKIT_RELEASES_URL is set"
         } else {
             try {
                 $Release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/releases/latest"
@@ -80,23 +83,23 @@ try {
         }
     }
     if ($Target -notin @("x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc")) {
-        Fail "DISCORD_PURGE_TARGET is $Target. Set it to x86_64-pc-windows-msvc or aarch64-pc-windows-msvc, or unset it to detect the processor"
+        Fail "DISCORD_TOOLKIT_TARGET is $Target. Set it to x86_64-pc-windows-msvc or aarch64-pc-windows-msvc, or unset it to detect the processor"
     }
 
     if (-not $InstallDirectory) {
         if (-not $HOME) {
-            Fail "HOME is not set. Set DISCORD_PURGE_INSTALL_DIR"
+            Fail "HOME is not set. Set DISCORD_TOOLKIT_INSTALL_DIR"
         }
         $InstallDirectory = Join-Path $HOME ".local\bin"
     }
 
-    $ArchiveName = "discord-purge-$Target.zip"
+    $ArchiveName = "discord-toolkit-$Target.zip"
     $ChecksumName = "$ArchiveName.sha256"
-    $TemporaryDirectory = Join-Path ([IO.Path]::GetTempPath()) ("discord-purge-install-" + [Guid]::NewGuid())
+    $TemporaryDirectory = Join-Path ([IO.Path]::GetTempPath()) ("discord-toolkit-install-" + [Guid]::NewGuid())
     New-Item -ItemType Directory -Path $TemporaryDirectory | Out-Null
 
     try {
-        Write-Host "Installing discord-purge $PlainVersion for $Target"
+        Write-Host "Installing discord-toolkit $PlainVersion for $Target"
         if ($UseGitHubCli) {
             & gh release download $Tag --repo $Repository --pattern $ArchiveName --pattern $ChecksumName --dir $TemporaryDirectory --clobber
             if ($LASTEXITCODE -ne 0) {
@@ -121,7 +124,7 @@ try {
 
         $ExtractDirectory = Join-Path $TemporaryDirectory "extract"
         Expand-Archive -LiteralPath $ArchivePath -DestinationPath $ExtractDirectory
-        $PackageDirectory = Join-Path $ExtractDirectory "discord-purge-$Target"
+        $PackageDirectory = Join-Path $ExtractDirectory "discord-toolkit-$Target"
         if (-not (Test-Path -LiteralPath $PackageDirectory -PathType Container)) {
             $PackageDirectory = $ExtractDirectory
         }
@@ -145,7 +148,7 @@ try {
 
         $PathEntries = $env:PATH -split ';'
         if ($InstallDirectory -notin $PathEntries) {
-            Write-Host "Add $InstallDirectory to PATH to run discord-purge from any directory."
+            Write-Host "Add $InstallDirectory to PATH to run discord and discord-purge from any directory."
         }
     } finally {
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $TemporaryDirectory

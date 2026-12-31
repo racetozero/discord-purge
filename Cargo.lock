@@ -692,7 +692,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "discord-purge"
+name = "discord-toolkit"
 version = "0.0.5"
 dependencies = [
  "anyhow",
@@ -701,9 +701,9 @@ dependencies = [
  "clap",
  "crossterm",
  "csv",
- "discord-purge-core",
- "discord-purge-tui",
- "discord-purge-web",
+ "discord-toolkit-core",
+ "discord-toolkit-tui",
+ "discord-toolkit-web",
  "reqwest",
  "self-replace",
  "serde_json",
@@ -712,7 +712,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "discord-purge-core"
+name = "discord-toolkit-core"
 version = "0.0.5"
 dependencies = [
  "anyhow",
@@ -734,13 +734,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "discord-purge-tui"
+name = "discord-toolkit-tui"
 version = "0.0.5"
 dependencies = [
  "anyhow",
  "axum",
  "crossterm",
- "discord-purge-core",
+ "discord-toolkit-core",
  "futures",
  "ratatui",
  "serde_json",
@@ -748,12 +748,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "discord-purge-web"
+name = "discord-toolkit-web"
 version = "0.0.5"
 dependencies = [
  "anyhow",
  "axum",
- "discord-purge-core",
+ "discord-toolkit-core",
  "futures",
  "open",
  "rand 0.10.5",

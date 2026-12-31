@@ -1,15 +1,26 @@
 #!/bin/sh
 set -eu
 
-REPOSITORY="${DISCORD_PURGE_REPOSITORY:-racetozero/discord-purge}"
-RELEASES_URL="${DISCORD_PURGE_RELEASES_URL:-https://github.com/$REPOSITORY/releases}"
+# Releases up to 0.0.5 named these variables DISCORD_PURGE_*, and their
+# `update` command still sets them, so the old names keep working.
+: "${DISCORD_TOOLKIT_VERSION:=${DISCORD_PURGE_VERSION:-}}"
+: "${DISCORD_TOOLKIT_TARGET:=${DISCORD_PURGE_TARGET:-}}"
+: "${DISCORD_TOOLKIT_LIBC:=${DISCORD_PURGE_LIBC:-}}"
+: "${DISCORD_TOOLKIT_INSTALL_DIR:=${DISCORD_PURGE_INSTALL_DIR:-}}"
+: "${DISCORD_TOOLKIT_REPOSITORY:=${DISCORD_PURGE_REPOSITORY:-}}"
+: "${DISCORD_TOOLKIT_RELEASES_URL:=${DISCORD_PURGE_RELEASES_URL:-}}"
+
+REPOSITORY="${DISCORD_TOOLKIT_REPOSITORY:-racetozero/discord-toolkit}"
+# The repository was renamed from discord-purge; GitHub redirects the old name.
+[ "$REPOSITORY" != "racetozero/discord-purge" ] || REPOSITORY="racetozero/discord-toolkit"
+RELEASES_URL="${DISCORD_TOOLKIT_RELEASES_URL:-https://github.com/$REPOSITORY/releases}"
 
 say() {
     printf '%s\n' "$*" >&2
 }
 
 fail() {
-    say "discord-purge installer: $*"
+    say "discord-toolkit installer: $*"
     exit 1
 }
 
@@ -18,7 +29,7 @@ command_exists() {
 }
 
 github_cli_ready() {
-    [ -z "${DISCORD_PURGE_RELEASES_URL:-}" ] &&
+    [ -z "${DISCORD_TOOLKIT_RELEASES_URL:-}" ] &&
         command_exists gh &&
         gh auth status --hostname github.com >/dev/null 2>&1
 }
@@ -31,12 +42,12 @@ normalize_tag() {
     esac
     version="${tag#v}"
     case "$version" in
-        '' | *[!0-9A-Za-z.+-]*) fail "DISCORD_PURGE_VERSION is '$requested'. Use latest or a release version such as 0.1.0 or v0.1.0" ;;
+        '' | *[!0-9A-Za-z.+-]*) fail "DISCORD_TOOLKIT_VERSION is '$requested'. Use latest or a release version such as 0.1.0 or v0.1.0" ;;
     esac
 }
 
 resolve_tag() {
-    requested="${DISCORD_PURGE_VERSION:-}"
+    requested="${DISCORD_TOOLKIT_VERSION:-}"
     if [ -n "$requested" ] && [ "$requested" != "latest" ]; then
         normalize_tag "$requested"
         return
@@ -50,8 +61,8 @@ resolve_tag() {
         return
     fi
 
-    [ -z "${DISCORD_PURGE_RELEASES_URL:-}" ] ||
-        fail "set DISCORD_PURGE_VERSION when DISCORD_PURGE_RELEASES_URL is set"
+    [ -z "${DISCORD_TOOLKIT_RELEASES_URL:-}" ] ||
+        fail "set DISCORD_TOOLKIT_VERSION when DISCORD_TOOLKIT_RELEASES_URL is set"
     command_exists curl ||
         fail "curl or an authenticated gh command is required to find the latest release"
     final_url="$(curl --proto '=https' --tlsv1.2 -fsSL -o /dev/null -w '%{url_effective}' "$RELEASES_URL/latest")" ||
@@ -63,8 +74,8 @@ resolve_tag() {
 }
 
 detect_target() {
-    if [ -n "${DISCORD_PURGE_TARGET:-}" ]; then
-        target="$DISCORD_PURGE_TARGET"
+    if [ -n "${DISCORD_TOOLKIT_TARGET:-}" ]; then
+        target="$DISCORD_TOOLKIT_TARGET"
     else
         os="$(uname -s)" || fail "could not detect the operating system"
         machine="$(uname -m)" || fail "could not detect the processor"
@@ -79,7 +90,7 @@ detect_target() {
                 target="$architecture-apple-darwin"
                 ;;
             Linux)
-                libc="${DISCORD_PURGE_LIBC:-}"
+                libc="${DISCORD_TOOLKIT_LIBC:-}"
                 if [ -z "$libc" ]; then
                     if command_exists getconf && getconf GNU_LIBC_VERSION >/dev/null 2>&1; then
                         libc="gnu"
@@ -91,7 +102,7 @@ detect_target() {
                 fi
                 case "$libc" in
                     gnu | musl) ;;
-                    *) fail "DISCORD_PURGE_LIBC is '$libc'. Set it to gnu or musl, or unset it to detect the C library" ;;
+                    *) fail "DISCORD_TOOLKIT_LIBC is '$libc'. Set it to gnu or musl, or unset it to detect the C library" ;;
                 esac
                 target="$architecture-unknown-linux-$libc"
                 ;;
@@ -101,7 +112,7 @@ detect_target() {
 
     case "$target" in
         aarch64-apple-darwin | x86_64-apple-darwin | aarch64-unknown-linux-gnu | aarch64-unknown-linux-musl | x86_64-unknown-linux-gnu | x86_64-unknown-linux-musl) ;;
-        *) fail "DISCORD_PURGE_TARGET is $target. Use an apple-darwin or unknown-linux-gnu/musl target for aarch64 or x86_64, or unset it to detect the system. Windows uses install.ps1" ;;
+        *) fail "DISCORD_TOOLKIT_TARGET is $target. Use an apple-darwin or unknown-linux-gnu/musl target for aarch64 or x86_64, or unset it to detect the system. Windows uses install.ps1" ;;
     esac
 }
 
@@ -121,7 +132,7 @@ download_file() {
                 fail "curl or wget is required to download release files"
             fi
             ;;
-        *) fail "the release URL $source_url is not https or file. Set DISCORD_PURGE_RELEASES_URL to an https:// or file:// URL" ;;
+        *) fail "the release URL $source_url is not https or file. Set DISCORD_TOOLKIT_RELEASES_URL to an https:// or file:// URL" ;;
     esac
 }
 
@@ -147,7 +158,7 @@ verify_staged_binary() {
     probe_directory="$temporary_directory/probe-$target"
     mkdir "$probe_directory"
     tar -xzf "$temporary_directory/$archive_name" -C "$probe_directory"
-    if probe_output="$("$probe_directory/discord-purge-$target/discord-purge" --version 2>&1)"; then
+    if probe_output="$("$probe_directory/discord-toolkit-$target/discord-purge" --version 2>&1)"; then
         return 0
     fi
     case "$probe_output" in
@@ -178,11 +189,11 @@ verify_archive() {
 configure_path() {
     # Only the default location can be written without embedding an arbitrary
     # user-supplied path in shell code.
-    if [ -n "${DISCORD_PURGE_INSTALL_DIR:-}" ]; then
+    if [ -n "${DISCORD_TOOLKIT_INSTALL_DIR:-}" ]; then
         case ":${PATH:-}:" in
             *":$install_directory:"*) return ;;
         esac
-        say "Add $install_directory to PATH to run discord-purge from any directory."
+        say "Add $install_directory to PATH to run discord and discord-purge from any directory."
         return
     fi
 
@@ -210,11 +221,11 @@ configure_path() {
             add_path_line "${HOME}/.profile" "$posix_path_line"
             ;;
         *)
-            say "Add $install_directory to your shell's PATH to run discord-purge from any directory."
+            say "Add $install_directory to your shell's PATH to run discord and discord-purge from any directory."
             return
             ;;
     esac
-    say "Open a new terminal to use discord-purge, or run $install_directory/discord-purge now."
+    say "Open a new terminal to use discord and discord-purge, or run $install_directory/discord now."
 }
 
 add_path_line() {
@@ -234,11 +245,11 @@ install_binary() {
     mkdir "$extract_directory"
     tar -xzf "$temporary_directory/$archive_name" -C "$extract_directory"
 
-    package_directory="$extract_directory/discord-purge-$target"
+    package_directory="$extract_directory/discord-toolkit-$target"
     [ -d "$package_directory" ] || package_directory="$extract_directory"
     [ -f "$package_directory/discord-purge" ] || fail "the release archive does not contain discord-purge"
 
-    install_directory="${DISCORD_PURGE_INSTALL_DIR:-${HOME:?HOME is not set}/.local/bin}"
+    install_directory="${DISCORD_TOOLKIT_INSTALL_DIR:-${HOME:?HOME is not set}/.local/bin}"
     mkdir -p "$install_directory"
     # Releases from 0.0.5 also hold the discord command.
     for name in discord-purge discord; do
@@ -256,7 +267,7 @@ install_binary() {
 
 umask 077
 staged=''
-temporary_directory="$(mktemp -d "${TMPDIR:-/tmp}/discord-purge-install.XXXXXX")" ||
+temporary_directory="$(mktemp -d "${TMPDIR:-/tmp}/discord-toolkit-install.XXXXXX")" ||
     fail "could not create a temporary directory"
 cleanup() {
     rm -rf "$temporary_directory"
@@ -267,10 +278,10 @@ trap 'exit 1' HUP INT TERM
 
 resolve_tag
 detect_target
-archive_name="discord-purge-$target.tar.gz"
+archive_name="discord-toolkit-$target.tar.gz"
 checksum_name="$archive_name.sha256"
 
-say "Installing discord-purge $version for $target"
+say "Installing discord-toolkit $version for $target"
 download_release
 verify_archive
 case "$target" in
@@ -281,7 +292,7 @@ case "$target" in
             probe_status=$?
             if [ "$probe_status" -eq 2 ]; then
                 target="${target%-gnu}-musl"
-                archive_name="discord-purge-$target.tar.gz"
+                archive_name="discord-toolkit-$target.tar.gz"
                 checksum_name="$archive_name.sha256"
                 say "The glibc runtime is too old. Using the musl release for $target"
                 download_release

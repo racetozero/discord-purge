@@ -27,8 +27,8 @@ def write_release(releases: Path, target: str, payload: bytes, checksum: str | N
     directory = releases / "download" / TAG
     directory.mkdir(parents=True, exist_ok=True)
     windows = "windows" in target
-    archive = directory / f"discord-purge-{target}{'.zip' if windows else '.tar.gz'}"
-    members = {f"discord-purge-{target}/{name}{'.exe' if windows else ''}": payload + name.encode() for name in names}
+    archive = directory / f"discord-toolkit-{target}{'.zip' if windows else '.tar.gz'}"
+    members = {f"discord-toolkit-{target}/{name}{'.exe' if windows else ''}": payload + name.encode() for name in names}
     if windows:
         with zipfile.ZipFile(archive, "w") as bundle:
             for member, content in members.items():
@@ -45,21 +45,23 @@ def write_release(releases: Path, target: str, payload: bytes, checksum: str | N
 
 class InstallerTest(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory(prefix="discord-purge-release-test-")
+        temporary = tempfile.TemporaryDirectory(prefix="discord-toolkit-release-test-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.releases = self.root / "releases"
         self.install = self.root / "bin"
 
-    def run_installer(self, target: str) -> subprocess.CompletedProcess[str]:
+    def run_installer(self, target: str, prefix: str = "DISCORD_TOOLKIT_") -> subprocess.CompletedProcess[str]:
+        """Run the installer. `prefix` DISCORD_PURGE_ uses the variable names
+        that the update command of 0.0.5 and older sets."""
         environment = {
-            key: value for key, value in os.environ.items() if not key.startswith("DISCORD_PURGE_")
+            key: value for key, value in os.environ.items() if not key.startswith(("DISCORD_PURGE_", "DISCORD_TOOLKIT_"))
         } | {
             "HOME": str(self.root),
-            "DISCORD_PURGE_VERSION": TAG,
-            "DISCORD_PURGE_TARGET": target,
-            "DISCORD_PURGE_INSTALL_DIR": str(self.install),
-            "DISCORD_PURGE_RELEASES_URL": self.releases.as_uri(),
+            f"{prefix}VERSION": TAG,
+            f"{prefix}TARGET": target,
+            f"{prefix}INSTALL_DIR": str(self.install),
+            f"{prefix}RELEASES_URL": self.releases.as_uri(),
         }
         if "windows" in target:
             command = [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "install.ps1")]
@@ -102,6 +104,13 @@ class InstallerTest(unittest.TestCase):
             self.assertTrue(os.access(self.install / "discord-purge", os.X_OK))
             self.assertTrue(os.access(self.install / "discord", os.X_OK))
 
+    @unittest.skipIf(sys.platform == "win32", "install.sh runs on macOS and Linux")
+    def test_shell_installer_accepts_the_old_variable_names(self) -> None:
+        write_release(self.releases, "x86_64-unknown-linux-musl", b"old-names")
+        result = self.run_installer("x86_64-unknown-linux-musl", prefix="DISCORD_PURGE_")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.install / "discord").read_bytes(), b"old-namesdiscord")
+
     @unittest.skipUnless(POWERSHELL and sys.platform == "win32", "install.ps1 runs on Windows")
     def test_powershell_installer(self) -> None:
         self.check_installer("x86_64-pc-windows-msvc", ".exe")
@@ -125,22 +134,22 @@ def load_build_release() -> ModuleType:
 class HomebrewTest(unittest.TestCase):
     def test_each_platform_gets_its_own_archive_and_checksum(self) -> None:
         homebrew = load_script("homebrew_formula")
-        with tempfile.TemporaryDirectory(prefix="discord-purge-formula-test-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="discord-toolkit-formula-test-") as temporary:
             artifacts = Path(temporary)
             digests: dict[str, str] = {}
             for index, target in enumerate(homebrew.TARGETS.values()):
                 digests[target] = f"{index}" * 64
-                (artifacts / f"discord-purge-{target}.tar.gz.sha256").write_text(
-                    f"{digests[target]}  discord-purge-{target}.tar.gz\n", encoding="utf-8",
+                (artifacts / f"discord-toolkit-{target}.tar.gz.sha256").write_text(
+                    f"{digests[target]}  discord-toolkit-{target}.tar.gz\n", encoding="utf-8",
                 )
             formula: str = homebrew.formula("v1.2.3", artifacts)
             self.assertIn('version "1.2.3"', formula)
             self.assertNotIn("linux-gnu", formula)
             self.assertIn('bin.install "discord-purge", "discord"', formula)
             for target, digest in digests.items():
-                url = f"https://github.com/racetozero/discord-purge/releases/download/v1.2.3/discord-purge-{target}.tar.gz"
+                url = f"https://github.com/racetozero/discord-toolkit/releases/download/v1.2.3/discord-toolkit-{target}.tar.gz"
                 self.assertIn(f'url "{url}"\n      sha256 "{digest}"', formula)
-            (artifacts / "discord-purge-x86_64-apple-darwin.tar.gz.sha256").unlink()
+            (artifacts / "discord-toolkit-x86_64-apple-darwin.tar.gz.sha256").unlink()
             with self.assertRaises(RuntimeError):
                 homebrew.formula("v1.2.3", artifacts)
             with self.assertRaises(RuntimeError):
@@ -173,14 +182,14 @@ class PgoTest(unittest.TestCase):
 class PackageTest(unittest.TestCase):
     def test_archive_contents_and_checksum(self) -> None:
         build_release = load_build_release()
-        with tempfile.TemporaryDirectory(prefix="discord-purge-package-test-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="discord-toolkit-package-test-") as temporary:
             output = Path(temporary)
             binaries = [output / "discord-purge", output / "discord"]
             for binary in binaries:
                 binary.write_bytes(b"binary")
             for target, suffix in (("x86_64-unknown-linux-gnu", ".tar.gz"), ("x86_64-pc-windows-msvc", ".zip")):
                 archive: Path = build_release.package(binaries, target, output / "dist", "0.1.0", True)
-                self.assertEqual(archive.name, f"discord-purge-{target}{suffix}")
+                self.assertEqual(archive.name, f"discord-toolkit-{target}{suffix}")
                 if suffix == ".zip":
                     with zipfile.ZipFile(archive) as bundle:
                         names = bundle.namelist()
@@ -188,7 +197,7 @@ class PackageTest(unittest.TestCase):
                     with tarfile.open(archive) as bundle:
                         names = bundle.getnames()
                         self.assertTrue(all(member.uid == 0 and member.uname == "" for member in bundle.getmembers()))
-                prefix = f"discord-purge-{target}/"
+                prefix = f"discord-toolkit-{target}/"
                 self.assertEqual(sorted(names), [prefix + "LICENSE", prefix + "README.md", prefix + "discord", prefix + "discord-purge"])
                 digest, name = archive.with_name(archive.name + ".sha256").read_text(encoding="utf-8").split()
                 self.assertEqual(name, archive.name)
