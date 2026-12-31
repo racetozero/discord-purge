@@ -16,7 +16,7 @@ TARGETS = {
     "LINUX_INTEL": "x86_64-unknown-linux-musl",
 }
 TEMPLATE = '''class DiscordToolkit < Formula
-  desc "Use your Discord account from the shell, and delete your own messages"
+  desc "Bulk delete your own Discord messages safely, and use your account from the shell"
   homepage "https://github.com/{repository}"
   version "{version}"
   license "MIT"

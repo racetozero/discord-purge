@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.6 - 2026-12-31
+
 ### Changed
 
 - The project is now discord-toolkit (`racetozero/discord-toolkit`). The

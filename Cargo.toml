@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.0.5"
+version = "0.0.6"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/racetozero/discord-toolkit"
@@ -24,9 +24,9 @@ csv = "1"
 dirs = "7"
 # The zlib-rs backend inflates package ZIP files faster than miniz_oxide.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-discord-toolkit-core = { path = "crates/discord-toolkit-core", version = "0.0.5" }
-discord-toolkit-tui = { path = "crates/discord-toolkit-tui", version = "0.0.5" }
-discord-toolkit-web = { path = "crates/discord-toolkit-web", version = "0.0.5" }
+discord-toolkit-core = { path = "crates/discord-toolkit-core", version = "0.0.6" }
+discord-toolkit-tui = { path = "crates/discord-toolkit-tui", version = "0.0.6" }
+discord-toolkit-web = { path = "crates/discord-toolkit-web", version = "0.0.6" }
 futures = "0.3"
 iana-time-zone = "0.1"
 open = "5"
