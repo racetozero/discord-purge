@@ -1,7 +1,13 @@
 # discord-purge
 
-[![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](rust-toolchain.toml)
+[![CI](https://github.com/racetozero/discord-purge/actions/workflows/ci.yml/badge.svg)](https://github.com/racetozero/discord-purge/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/racetozero/discord-purge?sort=semver)](https://github.com/racetozero/discord-purge/releases)
 [![Downloads](https://img.shields.io/github/downloads/racetozero/discord-purge/total)](https://github.com/racetozero/discord-purge/releases)
+[![Homebrew](<https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fracetozero%2Fhomebrew-tap%2Fmain%2FFormula%2Fdiscord-purge.rb&search=version%20%22(%5B%5E%22%5D%2B)%22&replace=v%241&label=Homebrew&logo=homebrew>)](https://github.com/racetozero/homebrew-tap/blob/main/Formula/discord-purge.rb)
+[![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](rust-toolchain.toml)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-informational)](#install)
+[![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success)](https://github.com/rust-secure-code/safety-dance)
+[![Agent mode](https://img.shields.io/badge/agents-JSON%20envelope-informational)](#agent-mode)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
 <img width="1822" height="1180" alt="image" src="https://github.com/user-attachments/assets/c52c9439-7dc4-4edc-83ca-8add8e06b829" />
