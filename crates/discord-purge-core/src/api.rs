@@ -1323,3 +1323,74 @@ mod limit_tests {
         server.abort();
     }
 }
+
+#[cfg(test)]
+mod read_only_tests {
+    use super::*;
+    use axum::{Router, extract::State, response::IntoResponse};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// With DISCORD_READ_ONLY=1, a deletion, a confirmation, and a raw write
+    /// stop before any request. The switch is process-wide, so the check runs
+    /// in a child process.
+    #[tokio::test]
+    async fn read_only_stops_every_write_before_a_request() {
+        if std::env::var_os("READ_ONLY_CHILD").is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "api::read_only_tests::read_only_stops_every_write_before_a_request",
+                    "--nocapture",
+                ])
+                .env("READ_ONLY_CHILD", "1")
+                .env("DISCORD_READ_ONLY", "1")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let requests = Arc::new(AtomicUsize::new(0));
+        async fn count(State(requests): State<Arc<AtomicUsize>>) -> impl IntoResponse {
+            requests.fetch_add(1, Ordering::SeqCst);
+            axum::http::StatusCode::NO_CONTENT
+        }
+        let app = Router::new().fallback(count).with_state(requests.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = DiscordClient::with_base("token", base).unwrap();
+
+        assert!(read_only());
+        assert!(matches!(
+            client.delete_message("10", "20", true).await,
+            DeleteOutcome::Fatal(reason) if reason.contains("read-only")
+        ));
+        let preview = crate::PreparedRun {
+            account_id: UNKNOWN_ACCOUNT.into(),
+            account_label: String::new(),
+            jobs: Vec::new(),
+            complete: true,
+        };
+        let refused = match preview.confirm(&client).await {
+            Err(error) => error.is::<ReadOnlyRefused>(),
+            Ok(_) => false,
+        };
+        assert!(refused);
+        let write = client
+            .call(
+                reqwest::Method::POST,
+                "channels/10/messages",
+                &[],
+                &Body::None,
+            )
+            .await;
+        assert!(write.unwrap_err().is::<ReadOnlyRefused>());
+        assert_eq!(requests.load(Ordering::SeqCst), 0);
+        server.abort();
+    }
+}

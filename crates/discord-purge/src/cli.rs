@@ -279,7 +279,7 @@ async fn dispatch(argv: Vec<String>) -> anyhow::Result<Exit> {
             })?;
         }
         Command::Update => {
-            let version = crate::update::run(out.agent).await?;
+            let version = crate::update::run("discord", out.agent).await?;
             if out.agent {
                 out.item(json!({ "version": version }), |_| String::new())?;
             }

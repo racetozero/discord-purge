@@ -69,7 +69,8 @@ Update later with:
 discord-purge update   # or: discord update
 ```
 
-The update replaces both commands.
+The update replaces both commands. On 0.0.4 or older, `discord-purge update`
+updates only `discord-purge`; run the installer again to get `discord` too.
 
 Homebrew on macOS and Linux:
 
@@ -338,7 +339,8 @@ Package previews stay fast and use little memory, also for a long history:
 | JSON, image only |  200,000 |  44.3 ms |    15.0 MiB |
 | ZIP, all         |  200,000 |  61.5 ms |    14.7 MiB |
 
-The app is a 5.41 MiB executable, or 2.82 MiB with gzip. Release binaries use
+`discord-purge` is a 5.57 MiB executable and `discord` is 5.90 MiB. The
+macOS ARM64 archive with both is 6.00 MiB. Release binaries use
 profile-guided optimization, except on Windows ARM64, where Rust has no
 profiling runtime.
 

@@ -61,7 +61,7 @@ pub async fn main() -> anyhow::Result<()> {
             crate::auth::login(token, forget, false).await?;
         }
         Some(Command::Update) => {
-            crate::update::run(false).await?;
+            crate::update::run("discord-purge", false).await?;
         }
         Some(Command::Identity { check }) => {
             let path = identity(check).await?;

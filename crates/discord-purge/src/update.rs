@@ -14,8 +14,9 @@ const INSTALLER: &str = if cfg!(windows) {
     "install.sh"
 };
 
-/// Returns the version that is now installed. In agent mode nothing is printed.
-pub async fn run(agent: bool) -> anyhow::Result<String> {
+/// Returns the version that is now installed. `name` is the command that the
+/// messages name. In agent mode nothing is printed.
+pub async fn run(name: &str, agent: bool) -> anyhow::Result<String> {
     macro_rules! say {
         ($($arg:tt)*) => { if !agent { println!($($arg)*); } };
     }
@@ -60,11 +61,11 @@ pub async fn run(agent: bool) -> anyhow::Result<String> {
         format!("This build has the version {CURRENT_VERSION:?}, but a version must look like 1.2.3. Install a release by hand.")
     })?;
     if latest <= current {
-        say!("v{CURRENT_VERSION} is up to date.");
+        say!("{name} v{CURRENT_VERSION} is up to date.");
         return Ok(CURRENT_VERSION.into());
     }
     let version = tag.trim_start_matches('v');
-    say!("Updating from v{CURRENT_VERSION} to v{version}...");
+    say!("Updating {name} from v{CURRENT_VERSION} to v{version}...");
 
     let url = format!("https://raw.githubusercontent.com/{REPOSITORY}/v{version}/{INSTALLER}");
     let script = client
@@ -106,11 +107,23 @@ pub async fn run(agent: bool) -> anyhow::Result<String> {
     .context(
         "Cannot replace this executable. Check that you can write to its folder, then retry.",
     )?;
-    let folder = executable.parent().unwrap_or(Path::new("."));
+    install_siblings(
+        executable.parent().unwrap_or(Path::new(".")),
+        &own_name,
+        staging.path(),
+    )?;
+    say!("Updated {name} to v{version}.");
+    Ok(version.into())
+}
+
+/// Install the other commands of the release (discord next to discord-purge,
+/// or the reverse) beside this one. A missing one is added, so an update from
+/// a release that had only discord-purge also brings discord.
+fn install_siblings(folder: &Path, own_name: &Path, staging: &Path) -> anyhow::Result<()> {
     for name in ["discord-purge", "discord"] {
         let file = PathBuf::from(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-        let (installed, staged) = (folder.join(&file), staging.path().join(&file));
-        if file == own_name || !installed.is_file() || !staged.is_file() {
+        let (installed, staged) = (folder.join(&file), staging.join(&file));
+        if file == own_name || !staged.is_file() {
             continue;
         }
         let partial = folder.join(format!(".{}.update", file.display()));
@@ -118,13 +131,12 @@ pub async fn run(agent: bool) -> anyhow::Result<String> {
             .and_then(|_| std::fs::rename(&partial, &installed))
             .with_context(|| {
                 format!(
-                    "Updated this command, but cannot replace {}. Check that you can write to it, then run update again.",
+                    "Updated this command, but cannot write {}. Check that you can write to its folder, then run update again.",
                     installed.display()
                 )
             })?;
     }
-    say!("Updated to v{version}.");
-    Ok(version.into())
+    Ok(())
 }
 
 /// Homebrew keeps a formula at `Cellar/<formula>/<version>/bin/<binary>`.
@@ -229,6 +241,40 @@ mod tests {
         ] {
             assert_eq!(installed_by_homebrew(Path::new(path)), expected, "{path}");
         }
+    }
+
+    #[test]
+    fn an_update_replaces_and_adds_the_sibling_but_not_itself() {
+        let folder = tempfile::tempdir().unwrap();
+        let staging = tempfile::tempdir().unwrap();
+        let exe = |name: &str| format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        for name in ["discord-purge", "discord"] {
+            std::fs::write(staging.path().join(exe(name)), format!("new {name}")).unwrap();
+        }
+        std::fs::write(folder.path().join(exe("discord-purge")), "old").unwrap();
+        // discord-purge runs, and discord is not installed yet.
+        install_siblings(
+            folder.path(),
+            Path::new(&exe("discord-purge")),
+            staging.path(),
+        )
+        .unwrap();
+        let read = |name: &str| std::fs::read_to_string(folder.path().join(exe(name))).unwrap();
+        assert_eq!(
+            read("discord-purge"),
+            "old",
+            "self_replace replaces the running command"
+        );
+        assert_eq!(read("discord"), "new discord");
+
+        std::fs::write(staging.path().join(exe("discord-purge")), "newer").unwrap();
+        install_siblings(folder.path(), Path::new(&exe("discord")), staging.path()).unwrap();
+        assert_eq!(read("discord-purge"), "newer");
+        assert_eq!(
+            std::fs::read_dir(folder.path()).unwrap().count(),
+            2,
+            "no partial file is left"
+        );
     }
 
     #[test]
