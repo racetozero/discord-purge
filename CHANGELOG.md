@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.5 - 2026-12-31
+
 ### Added
 
 - The `discord` command uses your account from the shell: `auth`, `user`,
