@@ -1,7 +1,7 @@
 # discord-purge
 
 [![CI](https://github.com/racetozero/discord-purge/actions/workflows/ci.yml/badge.svg)](https://github.com/racetozero/discord-purge/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/racetozero/discord-purge?sort=semver)](https://github.com/racetozero/discord-purge/releases)
+[![Release](https://img.shields.io/github/v/release/racetozero/discord-purge?sort=semver)](https://github.com/racetozero/discord-purge/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/racetozero/discord-purge/total)](https://github.com/racetozero/discord-purge/releases)
 [![Homebrew](<https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fracetozero%2Fhomebrew-tap%2Fmain%2FFormula%2Fdiscord-purge.rb&search=version%20%22(%5B%5E%22%5D%2B)%22&replace=v%241&label=Homebrew&logo=homebrew>)](https://github.com/racetozero/homebrew-tap/blob/main/Formula/discord-purge.rb)
 [![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](rust-toolchain.toml)
