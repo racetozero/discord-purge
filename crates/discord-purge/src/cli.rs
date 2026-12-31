@@ -48,6 +48,9 @@ struct GlobalArgs {
     /// Keep only these fields (comma-separated, dot paths allowed: id,author.username).
     #[arg(long, global = true, value_delimiter = ',', value_name = "FIELDS")]
     select: Vec<String>,
+    /// Return Discord's objects unchanged instead of the lean form of messages.
+    #[arg(long, global = true)]
+    raw: bool,
     /// Confirm destructive actions in advance (required outside a terminal and in agent mode).
     #[arg(long, short = 'y', global = true)]
     yes: bool,
@@ -61,6 +64,23 @@ enum Command {
     /// Save, check, and forget your token.
     #[command(subcommand)]
     Auth(AuthCommand),
+    /// Read users: yourself, another user, a profile.
+    #[command(subcommand)]
+    User(crate::resources::UserCommand),
+    /// Servers: list, get, channels, roles, leave.
+    #[command(subcommand)]
+    Guild(crate::resources::GuildCommand),
+    /// Channels and threads: get, create, edit, delete, threads, thread-create.
+    #[command(subcommand)]
+    Channel(crate::resources::ChannelCommand),
+    /// Direct messages: list, open.
+    #[command(subcommand)]
+    Dm(crate::resources::DmCommand),
+    /// Messages: list, get, send, edit, delete, pin, unpin, pins, react, unreact, reactions, typing.
+    #[command(subcommand)]
+    Message(crate::resources::MessageCommand),
+    /// Send any request to the Discord API: discord api get /users/@me
+    Api(crate::resources::ApiArgs),
     /// Prepare process headers in the private identity cache.
     Identity {
         /// Fetch public build metadata, bootstrap installation, and verify HTTP/3.
@@ -84,6 +104,8 @@ enum AuthCommand {
 /// What every command needs: the output settings and the token.
 pub struct Ctx {
     pub out: Out,
+    /// Keep Discord's objects unchanged (`--raw`).
+    pub raw: bool,
     token: Option<String>,
 }
 
@@ -178,6 +200,7 @@ async fn dispatch(argv: Vec<String>) -> anyhow::Result<Exit> {
             select: global.select,
             yes: global.yes,
         },
+        raw: global.raw,
         token: global.token,
     };
     let out = &ctx.out;
@@ -230,6 +253,12 @@ async fn dispatch(argv: Vec<String>) -> anyhow::Result<Exit> {
                 },
             )?;
         }
+        Command::User(command) => crate::resources::user(command, &ctx).await?,
+        Command::Guild(command) => crate::resources::guild(command, &ctx).await?,
+        Command::Channel(command) => crate::resources::channel(command, &ctx).await?,
+        Command::Dm(command) => crate::resources::dm(command, &ctx).await?,
+        Command::Message(command) => crate::resources::message(command, &ctx).await?,
+        Command::Api(args) => crate::resources::api(args, &ctx).await?,
         Command::Identity { check } => {
             let path = crate::legacy::identity(check).await?;
             out.item(json!({ "path": path, "http3_checked": check }), |_| {

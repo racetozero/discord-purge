@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// One request that the mock received.
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 struct Seen {
     method: String,
@@ -22,7 +21,6 @@ struct Seen {
     body: Bytes,
 }
 
-#[allow(dead_code)]
 impl Seen {
     fn json(&self) -> Value {
         serde_json::from_slice(&self.body).unwrap_or(Value::Null)
@@ -169,7 +167,6 @@ impl Home {
         }
     }
 
-    #[allow(dead_code)]
     async fn discord(&self, mock: &Mock, args: &[&str]) -> Run {
         self.run(
             DISCORD,
@@ -354,4 +351,238 @@ async fn read_only_purge_sends_no_write() {
         legacy.stderr
     );
     assert!(mock.writes().is_empty());
+}
+
+/// A small Discord: one user, one server, channel 10 with messages 20 and 21.
+fn discord_api(seen: &Seen) -> Response {
+    let message = |id: &str, content: &str| {
+        json!({"id": id, "channel_id": "10", "type": 0, "content": content, "pinned": false,
+               "timestamp": "2025-01-01T00:00:00+00:00", "edited_timestamp": null,
+               "author": {"id": "7", "username": "alice", "global_name": "Alice", "avatar": "abc"},
+               "attachments": [], "embeds": [], "mentions": [], "flags": 0})
+    };
+    match (seen.method.as_str(), seen.path.as_str()) {
+        ("GET", "/v9/users/@me") => me(),
+        ("GET", "/v9/users/@me/guilds") => ok(json!([{"id":"1","name":"Home"}])),
+        ("GET", "/v9/channels/10/messages") => {
+            ok(json!([message("21", "second"), message("20", "first")]))
+        }
+        ("POST", "/v9/channels/10/messages") => ok(message("22", "hi")),
+        ("DELETE", "/v9/channels/10/messages/20") => StatusCode::NO_CONTENT.into_response(),
+        ("PUT", path) if path.starts_with("/v9/channels/10/messages/20/reactions/") => {
+            StatusCode::NO_CONTENT.into_response()
+        }
+        ("GET", "/v9/channels/99") => (
+            StatusCode::FORBIDDEN,
+            Json(json!({"code": 50001, "message": "Missing Access"})),
+        )
+            .into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[tokio::test]
+async fn resource_commands_read_and_write_with_the_token() {
+    let mock = Mock::start(discord_api).await;
+    let home = Home::new();
+
+    let guilds = home
+        .discord(&mock, &["--agent", "guild", "list"])
+        .await
+        .envelope();
+    assert_eq!(guilds["data"][0]["name"], "Home");
+    assert_eq!(guilds["meta"]["count"], 1);
+
+    let list = home
+        .discord(&mock, &["--agent", "message", "list", "10", "--limit", "2"])
+        .await
+        .envelope();
+    assert_eq!(list["data"][0]["id"], "21");
+    let history = mock
+        .seen()
+        .into_iter()
+        .find(|s| s.path == "/v9/channels/10/messages")
+        .unwrap();
+    assert_eq!(history.param("limit"), ["2"]);
+    // The lean form drops avatars and empty fields.
+    assert!(list["data"][0]["author"].get("avatar").is_none());
+    assert!(list["data"][0].get("attachments").is_none());
+    let raw = home
+        .discord(
+            &mock,
+            &["--agent", "--raw", "message", "list", "10", "--limit", "2"],
+        )
+        .await
+        .envelope();
+    assert_eq!(raw["data"][0]["author"]["avatar"], "abc");
+
+    let sent = home
+        .discord(
+            &mock,
+            &[
+                "--agent",
+                "message",
+                "send",
+                "10",
+                "--content",
+                "hi",
+                "--reply-to",
+                "20",
+            ],
+        )
+        .await;
+    assert_eq!(sent.code, 0, "{}", sent.stdout);
+    assert_eq!(sent.envelope()["data"]["id"], "22");
+    let post = mock.writes().pop().unwrap();
+    assert_eq!(post.json()["content"], "hi");
+    assert_eq!(post.json()["message_reference"]["message_id"], "20");
+    assert_eq!(post.headers["authorization"], "test-token");
+    assert_eq!(post.headers["origin"], "https://ptb.discord.com");
+
+    let file = home.path().join("note.txt");
+    std::fs::write(&file, "file body").unwrap();
+    let upload = home
+        .discord(
+            &mock,
+            &[
+                "--agent",
+                "message",
+                "send",
+                "10",
+                "--file",
+                file.to_str().unwrap(),
+            ],
+        )
+        .await;
+    assert_eq!(upload.code, 0, "{}", upload.stdout);
+    let post = mock.writes().pop().unwrap();
+    let body = String::from_utf8_lossy(&post.body);
+    assert!(
+        post.headers["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("multipart/form-data")
+    );
+    assert!(body.contains("name=\"payload_json\"") && body.contains("name=\"files[0]\""));
+    assert!(body.contains("filename=\"note.txt\"") && body.contains("file body"));
+
+    let react = home
+        .discord(&mock, &["--agent", "message", "react", "10", "20", "👍"])
+        .await;
+    assert_eq!(react.code, 0, "{}", react.stdout);
+    assert_eq!(
+        mock.writes().pop().unwrap().path,
+        "/v9/channels/10/messages/20/reactions/%F0%9F%91%8D/@me"
+    );
+}
+
+#[tokio::test]
+async fn deletes_need_yes_and_read_only_refuses_every_write() {
+    let mock = Mock::start(discord_api).await;
+    let home = Home::new();
+
+    let unconfirmed = home
+        .discord(&mock, &["--agent", "message", "delete", "10", "20"])
+        .await;
+    assert_eq!(unconfirmed.code, 3);
+    assert_eq!(
+        unconfirmed.envelope()["error"]["code"],
+        "confirmation_required"
+    );
+    assert!(mock.writes().is_empty());
+
+    let confirmed = home
+        .discord(
+            &mock,
+            &["--agent", "--yes", "message", "delete", "10", "20"],
+        )
+        .await;
+    assert_eq!(confirmed.code, 0, "{}", confirmed.stdout);
+    assert_eq!(mock.writes().len(), 1);
+
+    for args in [
+        [
+            "--agent",
+            "--read-only",
+            "message",
+            "send",
+            "10",
+            "--content",
+            "hi",
+        ]
+        .as_slice(),
+        &[
+            "--agent",
+            "--read-only",
+            "--yes",
+            "message",
+            "delete",
+            "10",
+            "20",
+        ],
+        &[
+            "--agent",
+            "--read-only",
+            "message",
+            "react",
+            "10",
+            "20",
+            "x",
+        ],
+        &[
+            "--agent",
+            "--read-only",
+            "api",
+            "post",
+            "/channels/10/messages",
+            "--json",
+            "{}",
+        ],
+    ] {
+        let run = home.discord(&mock, args).await;
+        assert_eq!(run.code, 3, "{args:?}: {}", run.stdout);
+        assert_eq!(run.envelope()["error"]["code"], "read_only");
+    }
+    // Reads still work in read-only mode.
+    let read = home
+        .discord(&mock, &["--agent", "--read-only", "guild", "list"])
+        .await;
+    assert_eq!(read.code, 0);
+    assert_eq!(mock.writes().len(), 1, "read-only mode sent a write");
+}
+
+#[tokio::test]
+async fn raw_api_reaches_only_the_api_and_reports_discord_errors() {
+    let mock = Mock::start(discord_api).await;
+    let home = Home::new();
+
+    let me = home
+        .discord(&mock, &["--agent", "api", "get", "/users/@me"])
+        .await
+        .envelope();
+    assert_eq!(me["data"]["username"], "alice");
+
+    for path in [
+        "https://evil.example/x",
+        "//evil.example/x",
+        "/channels/../../x",
+    ] {
+        let run = home.discord(&mock, &["--agent", "api", "get", path]).await;
+        assert_eq!(run.code, 3, "{path}");
+        assert_eq!(run.envelope()["error"]["code"], "invalid");
+    }
+
+    let denied = home
+        .discord(&mock, &["--agent", "channel", "get", "99"])
+        .await;
+    assert_eq!(denied.code, 1);
+    let error = &denied.envelope()["error"];
+    assert_eq!(error["code"], "api");
+    assert_eq!(error["status"], 403);
+    assert_eq!(error["discord_code"], 50001);
+
+    let bad_id = home
+        .discord(&mock, &["--agent", "channel", "get", "abc"])
+        .await;
+    assert_eq!(bad_id.code, 3);
 }

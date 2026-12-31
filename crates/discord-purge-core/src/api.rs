@@ -250,6 +250,26 @@ impl std::fmt::Display for TokenRejected {
 
 impl std::error::Error for TokenRejected {}
 
+/// The body of a request sent with `DiscordClient::call`.
+#[derive(Debug, Clone, Default)]
+pub enum Body {
+    #[default]
+    None,
+    Json(serde_json::Value),
+    /// A message with files: `payload_json` plus `files[0]`, `files[1]`, ...
+    Multipart {
+        payload: serde_json::Value,
+        files: Vec<Upload>,
+    },
+}
+
+/// One file to upload.
+#[derive(Debug, Clone)]
+pub struct Upload {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
 /// Read-only mode refused a request that would change data on Discord. No
 /// request was sent.
 #[derive(Debug)]
@@ -467,6 +487,101 @@ impl DiscordClient {
                 "Discord returned HTTP {status} while browsing. Check your token and channel access, then retry. No message was deleted."
             );
             return response.json().await.context("Discord returned invalid browse data. Retry after the API is available. No message was deleted.");
+        }
+    }
+
+    /// Send any request to the API and return the JSON answer (`Null` for an
+    /// empty answer). `path` is relative to the version root, such as
+    /// `channels/1/messages`. A 429 is retried up to three times; 401 gives
+    /// `TokenRejected`, and any other error status gives `HttpError`. Read-only
+    /// mode refuses every method other than GET before it is sent.
+    pub async fn call(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        query: &[(String, String)],
+        body: &Body,
+    ) -> anyhow::Result<serde_json::Value> {
+        anyhow::ensure!(
+            !self.token.trim().is_empty(),
+            "You did not supply a token. Set DISCORD_TOKEN or use login to supply your account token."
+        );
+        let path = path.trim_start_matches('/');
+        let mut attempt = 0;
+        loop {
+            let mut request = self
+                .http
+                .request(method.clone(), self.url(path))
+                .query(query)
+                .header("Authorization", &self.token);
+            if method != reqwest::Method::GET {
+                // The desktop client sends Origin only on requests that change data.
+                request = request.header("Origin", "https://ptb.discord.com");
+                if let Some(channel) = path
+                    .strip_prefix("channels/")
+                    .and_then(|rest| rest.split('/').next())
+                {
+                    request = request.header(
+                        "Referer",
+                        format!("https://ptb.discord.com/channels/@me/{channel}"),
+                    );
+                }
+            }
+            request = match body {
+                Body::None => request,
+                Body::Json(value) => request.json(value),
+                Body::Multipart { payload, files } => {
+                    let mut form =
+                        reqwest::multipart::Form::new().text("payload_json", payload.to_string());
+                    for (index, file) in files.iter().enumerate() {
+                        form = form.part(
+                            format!("files[{index}]"),
+                            reqwest::multipart::Part::bytes(file.bytes.clone())
+                                .file_name(file.name.clone()),
+                        );
+                    }
+                    request.multipart(form)
+                }
+            };
+            let response = self.send(request).await?;
+            let status = response.status();
+            let header_wait = header_f64(response.headers(), "retry-after");
+            let text = response.text().await.unwrap_or_default();
+            let value: serde_json::Value = if text.trim().is_empty() {
+                serde_json::Value::Null
+            } else {
+                serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text))
+            };
+            if status.is_success() {
+                return Ok(value);
+            }
+            if status == reqwest::StatusCode::UNAUTHORIZED {
+                return Err(TokenRejected.into());
+            }
+            let retry_after = value["retry_after"].as_f64().or(header_wait);
+            if status == reqwest::StatusCode::TOO_MANY_REQUESTS && attempt < 3 {
+                let wait = wait_secs(retry_after, 1.0);
+                if wait <= Duration::from_secs(60) {
+                    tokio::time::sleep(wait).await;
+                    attempt += 1;
+                    continue;
+                }
+            }
+            return Err(HttpError {
+                method: method.to_string(),
+                path: format!("/{path}"),
+                status: status.as_u16(),
+                code: value["code"].as_i64(),
+                message: value["message"]
+                    .as_str()
+                    .map(String::from)
+                    .unwrap_or_else(|| snippet(value.as_str().unwrap_or_default())),
+                errors: value["errors"].clone(),
+                retry_after: (status == reqwest::StatusCode::TOO_MANY_REQUESTS)
+                    .then_some(retry_after)
+                    .flatten(),
+            }
+            .into());
         }
     }
 

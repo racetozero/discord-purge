@@ -9,4 +9,5 @@ pub mod cli;
 pub mod legacy;
 mod output;
 mod purge;
+mod resources;
 mod update;
