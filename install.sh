@@ -234,20 +234,23 @@ install_binary() {
     mkdir "$extract_directory"
     tar -xzf "$temporary_directory/$archive_name" -C "$extract_directory"
 
-    binary="$extract_directory/discord-purge-$target/discord-purge"
-    [ -f "$binary" ] || binary="$extract_directory/discord-purge"
-    [ -f "$binary" ] || fail "the release archive does not contain discord-purge"
+    package_directory="$extract_directory/discord-purge-$target"
+    [ -d "$package_directory" ] || package_directory="$extract_directory"
+    [ -f "$package_directory/discord-purge" ] || fail "the release archive does not contain discord-purge"
 
     install_directory="${DISCORD_PURGE_INSTALL_DIR:-${HOME:?HOME is not set}/.local/bin}"
     mkdir -p "$install_directory"
-    staged="$(mktemp "$install_directory/.discord-purge.install.XXXXXX")" ||
-        fail "could not create a staged executable in $install_directory"
-    cp "$binary" "$staged"
-    chmod 0755 "$staged"
-    mv -f "$staged" "$install_directory/discord-purge"
-    staged=''
-
-    say "Installed discord-purge $version to $install_directory/discord-purge"
+    # Releases from 0.0.5 also hold the discord command.
+    for name in discord-purge discord; do
+        [ -f "$package_directory/$name" ] || continue
+        staged="$(mktemp "$install_directory/.$name.install.XXXXXX")" ||
+            fail "could not create a staged executable in $install_directory"
+        cp "$package_directory/$name" "$staged"
+        chmod 0755 "$staged"
+        mv -f "$staged" "$install_directory/$name"
+        staged=''
+        say "Installed $name $version to $install_directory/$name"
+    done
     configure_path
 }
 

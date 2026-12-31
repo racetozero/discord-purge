@@ -20,6 +20,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = "discord-purge"
+# Every release ships both commands: the general `discord` client and the
+# original `discord-purge`, which is the same program as `discord purge`.
+BINARIES = (APP, "discord")
 TARGETS = (
     "aarch64-apple-darwin", "x86_64-apple-darwin",
     "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu",
@@ -28,8 +31,8 @@ TARGETS = (
 )
 
 
-def binary_name(target: str) -> str:
-    return APP + (".exe" if "windows" in target else "")
+def binary_name(target: str, name: str = APP) -> str:
+    return name + (".exe" if "windows" in target else "")
 
 
 def run(command: list[str], environment: dict[str, str]) -> str:
@@ -78,15 +81,21 @@ def write_package(root: Path, extension: str, rows: list[dict[str, str]]) -> Non
             writer.writerows(rows)
 
 
-def preview(binary: Path, source: Path | str, arguments: list[str], expected: str, child: dict[str, str]) -> None:
-    """Run one offline dry run and check that it matched the expected messages."""
-    output = run([str(binary), "--no-tui", "--package", str(source), *arguments], child)
+def preview(binary: Path, source: Path | str, arguments: list[str], expected: str, child: dict[str, str], prefix: tuple[str, ...] = ()) -> None:
+    """Run one offline dry run and check that it matched the expected messages.
+
+    `prefix` holds the words between the binary and the flags, such as
+    ("purge",) for `discord purge`.
+    """
+    output = run([str(binary), *prefix, "--no-tui", "--package", str(source), *arguments], child)
     if expected not in output or "Dry run: nothing was deleted." not in output:
         raise RuntimeError(f"The offline preview with arguments {arguments} did not print {expected!r}. Check package parsing and retry the build.")
 
 
 def train(binary: Path, environment: dict[str, str], profiles: Path) -> None:
-    """Exercise actual CLI parsing, JSON/CSV packages, filters, and previews."""
+    """Exercise actual CLI parsing, JSON/CSV packages, filters, and previews
+    through both commands. `binary` is discord-purge; discord is beside it."""
+    discord = binary.with_name("discord" + binary.suffix)
     with tempfile.TemporaryDirectory(prefix="discord-purge-training-") as temporary:
         fixture = Path(temporary)
         child = fixture_environment(environment, fixture) | {
@@ -106,8 +115,12 @@ def train(binary: Path, environment: dict[str, str], profiles: Path) -> None:
                 (["--content", "/Example message [0-9]+/i"], "Matched 10000 message(s)"),
             ):
                 preview(binary, fixture / extension, arguments, expected, child)
+                preview(discord, fixture / extension, arguments, expected, child, ("purge",))
         archive = shutil.make_archive(str(fixture / "package"), "zip", fixture / "json")
         preview(binary, archive, [], "Matched 10000 message(s)", child)
+        agent = run([str(discord), "--agent", "purge", "--package", archive], child)
+        if '"matched":10000' not in agent:
+            raise RuntimeError("The agent-mode preview did not report 10000 matches. Check `discord --agent purge` and retry the build.")
 
 
 def parse_hot_count(summary: str) -> int:
@@ -118,11 +131,11 @@ def parse_hot_count(summary: str) -> int:
     return int(match.group(1))
 
 
-def package(binary: Path, target: str, output: Path, version: str, pgo: bool) -> Path:
-    """Write the public binary, license, and README without local metadata."""
+def package(binaries: list[Path], target: str, output: Path, version: str, pgo: bool) -> Path:
+    """Write the public binaries, license, and README without local metadata."""
     output.mkdir(parents=True, exist_ok=True)
     name = f"{APP}-{target}"
-    files = [binary, ROOT / "LICENSE", ROOT / "README.md"]
+    files = [*binaries, ROOT / "LICENSE", ROOT / "README.md"]
     archive = output / (name + (".zip" if "windows" in target else ".tar.gz"))
     if archive.suffix == ".zip":
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
@@ -191,7 +204,7 @@ def build() -> None:
     if target.endswith("-apple-darwin"):
         for variable in ("CFLAGS", "CXXFLAGS"):
             environment[variable] = " ".join(filter(None, (environment.get(variable), "-fno-profile-generate -fno-profile-use")))
-    command = ["cargo", "build", "--locked", "--bin", APP, "--profile", "dist", "--target", target]
+    command = ["cargo", "build", "--locked", *(f"--bin={name}" for name in BINARIES), "--profile", "dist", "--target", target]
     if args.baseline_and_pgo:
         print(f"Build baseline {target}", flush=True)
         run(command, environment | {"CARGO_TARGET_DIR": str(work / "baseline"),
@@ -222,9 +235,10 @@ def build() -> None:
     optimized = work / "optimized"
     run(command, environment | {"CARGO_TARGET_DIR": str(optimized),
                                "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(base_flags)})
-    binary = optimized / target / "dist" / binary_name(target)
+    built = optimized / target / "dist"
+    binary = built / binary_name(target)
     train(binary, environment, work / "verification")
-    archive = package(binary, target, args.output_dir.resolve(), version, not args.no_pgo)
+    archive = package([built / binary_name(target, name) for name in BINARIES], target, args.output_dir.resolve(), version, not args.no_pgo)
     print(f"Release archive: {archive}", flush=True)
 
 

@@ -1,4 +1,5 @@
-//! `discord-purge update`: replace this binary with the latest GitHub release.
+//! `discord update` and `discord-purge update`: replace both commands with the
+//! latest GitHub release.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -13,17 +14,21 @@ const INSTALLER: &str = if cfg!(windows) {
     "install.sh"
 };
 
-pub async fn run() -> anyhow::Result<()> {
+/// Returns the version that is now installed. In agent mode nothing is printed.
+pub async fn run(agent: bool) -> anyhow::Result<String> {
+    macro_rules! say {
+        ($($arg:tt)*) => { if !agent { println!($($arg)*); } };
+    }
     anyhow::ensure!(
         !cfg!(debug_assertions),
-        "You ran `discord-purge update` from a debug build, which it must not replace. Install a release, then run it again."
+        "You ran `update` from a debug build, which it must not replace. Install a release, then run it again."
     );
     let executable = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .context("Cannot find this executable. Install the release by hand with the command in the README.")?;
     anyhow::ensure!(
         !installed_by_homebrew(&executable),
-        "You ran `discord-purge update` on a copy that Homebrew installed, and Homebrew must replace it. Run `brew upgrade racetozero/tap/discord-purge`."
+        "You ran `update` on a copy that Homebrew installed, and Homebrew must replace it. Run `brew upgrade racetozero/tap/discord-purge`."
     );
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
@@ -55,11 +60,11 @@ pub async fn run() -> anyhow::Result<()> {
         format!("This build has the version {CURRENT_VERSION:?}, but a version must look like 1.2.3. Install a release by hand.")
     })?;
     if latest <= current {
-        println!("discord-purge v{CURRENT_VERSION} is up to date.");
-        return Ok(());
+        say!("v{CURRENT_VERSION} is up to date.");
+        return Ok(CURRENT_VERSION.into());
     }
     let version = tag.trim_start_matches('v');
-    println!("Updating discord-purge from v{CURRENT_VERSION} to v{version}...");
+    say!("Updating from v{CURRENT_VERSION} to v{version}...");
 
     let url = format!("https://raw.githubusercontent.com/{REPOSITORY}/v{version}/{INSTALLER}");
     let script = client
@@ -86,11 +91,40 @@ pub async fn run() -> anyhow::Result<()> {
         .context("Cannot save the installer. Check your disk space and retry.")?;
 
     let binary = run_installer(&installer, version, staging.path()).await?;
-    self_replace::self_replace(&binary).context(
-        "Cannot replace the discord-purge executable. Check that you can write to its folder, then retry.",
+    // Replace this command with its own new copy, then its sibling (discord
+    // next to discord-purge, or the reverse) when both are installed here.
+    let own_name = executable
+        .file_name()
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let own_copy = staging.path().join(&own_name);
+    self_replace::self_replace(if own_copy.is_file() {
+        &own_copy
+    } else {
+        &binary
+    })
+    .context(
+        "Cannot replace this executable. Check that you can write to its folder, then retry.",
     )?;
-    println!("Updated discord-purge to v{version}.");
-    Ok(())
+    let folder = executable.parent().unwrap_or(Path::new("."));
+    for name in ["discord-purge", "discord"] {
+        let file = PathBuf::from(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        let (installed, staged) = (folder.join(&file), staging.path().join(&file));
+        if file == own_name || !installed.is_file() || !staged.is_file() {
+            continue;
+        }
+        let partial = folder.join(format!(".{}.update", file.display()));
+        std::fs::copy(&staged, &partial)
+            .and_then(|_| std::fs::rename(&partial, &installed))
+            .with_context(|| {
+                format!(
+                    "Updated this command, but cannot replace {}. Check that you can write to it, then run update again.",
+                    installed.display()
+                )
+            })?;
+    }
+    say!("Updated to v{version}.");
+    Ok(version.into())
 }
 
 /// Homebrew keeps a formula at `Cellar/<formula>/<version>/bin/<binary>`.

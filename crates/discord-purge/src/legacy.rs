@@ -60,7 +60,9 @@ pub async fn main() -> anyhow::Result<()> {
         Some(Command::Login { token, forget }) => {
             crate::auth::login(token, forget, false).await?;
         }
-        Some(Command::Update) => crate::update::run().await?,
+        Some(Command::Update) => {
+            crate::update::run(false).await?;
+        }
         Some(Command::Identity { check }) => {
             let path = identity(check).await?;
             println!("{}", identity_text(&path, check));

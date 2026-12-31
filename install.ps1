@@ -121,20 +121,27 @@ try {
 
         $ExtractDirectory = Join-Path $TemporaryDirectory "extract"
         Expand-Archive -LiteralPath $ArchivePath -DestinationPath $ExtractDirectory
-        $Binary = Join-Path $ExtractDirectory "discord-purge-$Target\discord-purge.exe"
-        if (-not (Test-Path -LiteralPath $Binary -PathType Leaf)) {
-            $Binary = Join-Path $ExtractDirectory "discord-purge.exe"
+        $PackageDirectory = Join-Path $ExtractDirectory "discord-purge-$Target"
+        if (-not (Test-Path -LiteralPath $PackageDirectory -PathType Container)) {
+            $PackageDirectory = $ExtractDirectory
         }
-        if (-not (Test-Path -LiteralPath $Binary -PathType Leaf)) {
+        if (-not (Test-Path -LiteralPath (Join-Path $PackageDirectory "discord-purge.exe") -PathType Leaf)) {
             Fail "the release archive does not contain discord-purge.exe"
         }
 
         New-Item -ItemType Directory -Force -Path $InstallDirectory | Out-Null
-        $Destination = Join-Path $InstallDirectory "discord-purge.exe"
-        $Staged = Join-Path $InstallDirectory (".discord-purge.install." + [Guid]::NewGuid() + ".exe")
-        Copy-Item -LiteralPath $Binary -Destination $Staged
-        Move-Item -Force -LiteralPath $Staged -Destination $Destination
-        Write-Host "Installed discord-purge $PlainVersion to $Destination"
+        # Releases from 0.0.5 also hold the discord command.
+        foreach ($Name in @("discord-purge", "discord")) {
+            $Binary = Join-Path $PackageDirectory "$Name.exe"
+            if (-not (Test-Path -LiteralPath $Binary -PathType Leaf)) {
+                continue
+            }
+            $Destination = Join-Path $InstallDirectory "$Name.exe"
+            $Staged = Join-Path $InstallDirectory (".$Name.install." + [Guid]::NewGuid() + ".exe")
+            Copy-Item -LiteralPath $Binary -Destination $Staged
+            Move-Item -Force -LiteralPath $Staged -Destination $Destination
+            Write-Host "Installed $Name $PlainVersion to $Destination"
+        }
 
         $PathEntries = $env:PATH -split ';'
         if ($InstallDirectory -notin $PathEntries) {

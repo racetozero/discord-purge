@@ -21,21 +21,24 @@ TAG = "v0.1.0"
 POWERSHELL = shutil.which("pwsh") or shutil.which("powershell")
 
 
-def write_release(releases: Path, target: str, payload: bytes, checksum: str | None = None) -> None:
-    """Write one invented release archive and its .sha256 file."""
+def write_release(releases: Path, target: str, payload: bytes, checksum: str | None = None, names: tuple[str, ...] = ("discord-purge", "discord")) -> None:
+    """Write one invented release archive and its .sha256 file. Each binary
+    holds `payload` followed by its own name."""
     directory = releases / "download" / TAG
     directory.mkdir(parents=True, exist_ok=True)
     windows = "windows" in target
     archive = directory / f"discord-purge-{target}{'.zip' if windows else '.tar.gz'}"
-    member = f"discord-purge-{target}/discord-purge{'.exe' if windows else ''}"
+    members = {f"discord-purge-{target}/{name}{'.exe' if windows else ''}": payload + name.encode() for name in names}
     if windows:
         with zipfile.ZipFile(archive, "w") as bundle:
-            bundle.writestr(member, payload)
+            for member, content in members.items():
+                bundle.writestr(member, content)
     else:
         with tarfile.open(archive, "w:gz") as bundle:
-            info = tarfile.TarInfo(member)
-            info.size, info.mode = len(payload), 0o755
-            bundle.addfile(info, io.BytesIO(payload))
+            for member, content in members.items():
+                info = tarfile.TarInfo(member)
+                info.size, info.mode = len(content), 0o755
+                bundle.addfile(info, io.BytesIO(content))
     digest = checksum or hashlib.sha256(archive.read_bytes()).hexdigest()
     archive.with_name(archive.name + ".sha256").write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
 
@@ -64,24 +67,29 @@ class InstallerTest(unittest.TestCase):
             command = ["sh", str(ROOT / "install.sh")]
         return subprocess.run(command, env=environment, text=True, capture_output=True, check=False)
 
-    def check_installer(self, target: str, binary: str) -> None:
-        installed = self.install / binary
+    def check_installer(self, target: str, suffix: str) -> None:
+        installed = self.install / f"discord-purge{suffix}"
+        discord = self.install / f"discord{suffix}"
 
-        write_release(self.releases, target, b"first")
+        # An older release holds only discord-purge.
+        write_release(self.releases, target, b"first", names=("discord-purge",))
         result = self.run_installer(target)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(installed.read_bytes(), b"first")
+        self.assertEqual(installed.read_bytes(), b"firstdiscord-purge")
+        self.assertFalse(discord.exists())
 
         write_release(self.releases, target, b"second")
         result = self.run_installer(target)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(installed.read_bytes(), b"second")
+        self.assertEqual(installed.read_bytes(), b"seconddiscord-purge")
+        self.assertEqual(discord.read_bytes(), b"seconddiscord")
 
         write_release(self.releases, target, b"tampered", checksum="0" * 64)
         result = self.run_installer(target)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("checksum verification failed", result.stderr)
-        self.assertEqual(installed.read_bytes(), b"second", "a failed check must keep the installed binary")
+        self.assertEqual(installed.read_bytes(), b"seconddiscord-purge", "a failed check must keep the installed binary")
+        self.assertEqual(discord.read_bytes(), b"seconddiscord")
 
         result = self.run_installer("riscv64-unknown-plan9")
         self.assertNotEqual(result.returncode, 0)
@@ -89,13 +97,14 @@ class InstallerTest(unittest.TestCase):
 
     @unittest.skipIf(sys.platform == "win32", "install.sh runs on macOS and Linux")
     def test_shell_installer(self) -> None:
-        self.check_installer("x86_64-unknown-linux-musl", "discord-purge")
+        self.check_installer("x86_64-unknown-linux-musl", "")
         if os.name == "posix":
             self.assertTrue(os.access(self.install / "discord-purge", os.X_OK))
+            self.assertTrue(os.access(self.install / "discord", os.X_OK))
 
     @unittest.skipUnless(POWERSHELL and sys.platform == "win32", "install.ps1 runs on Windows")
     def test_powershell_installer(self) -> None:
-        self.check_installer("x86_64-pc-windows-msvc", "discord-purge.exe")
+        self.check_installer("x86_64-pc-windows-msvc", ".exe")
         write_release(self.releases, "aarch64-pc-windows-msvc", b"arm")
         result = self.run_installer("aarch64-pc-windows-msvc")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -127,6 +136,7 @@ class HomebrewTest(unittest.TestCase):
             formula: str = homebrew.formula("v1.2.3", artifacts)
             self.assertIn('version "1.2.3"', formula)
             self.assertNotIn("linux-gnu", formula)
+            self.assertIn('bin.install "discord-purge", "discord"', formula)
             for target, digest in digests.items():
                 url = f"https://github.com/racetozero/discord-purge/releases/download/v1.2.3/discord-purge-{target}.tar.gz"
                 self.assertIn(f'url "{url}"\n      sha256 "{digest}"', formula)
@@ -165,10 +175,11 @@ class PackageTest(unittest.TestCase):
         build_release = load_build_release()
         with tempfile.TemporaryDirectory(prefix="discord-purge-package-test-") as temporary:
             output = Path(temporary)
-            binary = output / "discord-purge"
-            binary.write_bytes(b"binary")
+            binaries = [output / "discord-purge", output / "discord"]
+            for binary in binaries:
+                binary.write_bytes(b"binary")
             for target, suffix in (("x86_64-unknown-linux-gnu", ".tar.gz"), ("x86_64-pc-windows-msvc", ".zip")):
-                archive: Path = build_release.package(binary, target, output / "dist", "0.1.0", True)
+                archive: Path = build_release.package(binaries, target, output / "dist", "0.1.0", True)
                 self.assertEqual(archive.name, f"discord-purge-{target}{suffix}")
                 if suffix == ".zip":
                     with zipfile.ZipFile(archive) as bundle:
@@ -178,7 +189,7 @@ class PackageTest(unittest.TestCase):
                         names = bundle.getnames()
                         self.assertTrue(all(member.uid == 0 and member.uname == "" for member in bundle.getmembers()))
                 prefix = f"discord-purge-{target}/"
-                self.assertEqual(sorted(names), [prefix + "LICENSE", prefix + "README.md", prefix + "discord-purge"])
+                self.assertEqual(sorted(names), [prefix + "LICENSE", prefix + "README.md", prefix + "discord", prefix + "discord-purge"])
                 digest, name = archive.with_name(archive.name + ".sha256").read_text(encoding="utf-8").split()
                 self.assertEqual(name, archive.name)
                 self.assertEqual(digest, hashlib.sha256(archive.read_bytes()).hexdigest())

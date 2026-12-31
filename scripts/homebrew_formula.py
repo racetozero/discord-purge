@@ -16,7 +16,7 @@ TARGETS = {
     "LINUX_INTEL": "x86_64-unknown-linux-musl",
 }
 TEMPLATE = '''class DiscordPurge < Formula
-  desc "Delete your own Discord messages from a TUI, web panel, or script"
+  desc "Use your Discord account from the shell, and delete your own messages"
   homepage "https://github.com/{repository}"
   version "{version}"
   license "MIT"
@@ -44,11 +44,12 @@ TEMPLATE = '''class DiscordPurge < Formula
   end
 
   def install
-    bin.install "discord-purge"
+    bin.install "discord-purge", "discord"
   end
 
   test do
     assert_match version.to_s, shell_output("#{{bin}}/discord-purge --version")
+    assert_match version.to_s, shell_output("#{{bin}}/discord --version")
   end
 end
 '''

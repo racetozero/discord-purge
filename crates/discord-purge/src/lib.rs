@@ -11,4 +11,5 @@ mod output;
 mod purge;
 mod resources;
 mod search_cmd;
+mod skill;
 mod update;

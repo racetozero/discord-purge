@@ -1,7 +1,7 @@
 //! The `discord` command: parsing, global flags, and dispatch.
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use discord_purge_core::api::{self, DiscordClient};
 use discord_purge_core::resume;
@@ -85,6 +85,12 @@ enum Command {
     Export(crate::search_cmd::ExportArgs),
     /// Send any request to the Discord API: discord api get /users/@me
     Api(crate::resources::ApiArgs),
+    /// Print the agent skill (how an agent uses this command), or install it.
+    Skill {
+        /// Write DIR/discord/SKILL.md (default .claude/skills).
+        #[arg(long, num_args = 0..=1, default_missing_value = ".claude/skills", value_name = "DIR")]
+        install: Option<std::path::PathBuf>,
+    },
     /// Prepare process headers in the private identity cache.
     Identity {
         /// Fetch public build metadata, bootstrap installation, and verify HTTP/3.
@@ -265,6 +271,7 @@ async fn dispatch(argv: Vec<String>) -> anyhow::Result<Exit> {
         Command::Search(args) => crate::search_cmd::search(args, &ctx).await?,
         Command::Export(args) => crate::search_cmd::export(args, &ctx).await?,
         Command::Api(args) => crate::resources::api(args, &ctx).await?,
+        Command::Skill { install } => crate::skill::run(out, install)?,
         Command::Identity { check } => {
             let path = crate::legacy::identity(check).await?;
             out.item(json!({ "path": path, "http3_checked": check }), |_| {
@@ -272,9 +279,9 @@ async fn dispatch(argv: Vec<String>) -> anyhow::Result<Exit> {
             })?;
         }
         Command::Update => {
-            crate::update::run().await?;
+            let version = crate::update::run(out.agent).await?;
             if out.agent {
-                out.item(Value::Null, |_| String::new())?;
+                out.item(json!({ "version": version }), |_| String::new())?;
             }
         }
     }
