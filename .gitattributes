@@ -1,3 +1,2 @@
-# The agent skill is embedded in the binary; keep LF line ends on every platform.
-.agents/skills/**/*.md text eol=lf
-crates/discord-purge/skills/*.md text eol=lf
+# LF line ends for every text file on every platform. Git detects binaries.
+* text=auto eol=lf
