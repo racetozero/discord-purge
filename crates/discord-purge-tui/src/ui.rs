@@ -1509,7 +1509,8 @@ fn draw_run(frame: &mut Frame, area: Rect, app: &App, snapshot: &Snapshot) {
         LineGauge::default()
             .filled_style(style)
             .unfilled_style(dim())
-            .line_set(symbols::line::THICK)
+            .filled_symbol(symbols::line::THICK.horizontal)
+            .unfilled_symbol(symbols::line::THICK.horizontal)
             .label(Span::styled(format!("{:>4.0}%", ratio * 100.0), bold()))
             .ratio(ratio),
         gauge,

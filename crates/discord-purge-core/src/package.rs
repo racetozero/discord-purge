@@ -261,7 +261,7 @@ impl PackageFiles {
         })?;
         for i in 0..zip.len() {
             let f = zip.by_index_raw(i)?;
-            let name = f.name().replace('\\', "/");
+            let name = f.name()?.replace('\\', "/");
             if f.is_file() && message_file(&name) {
                 drop(f);
                 files.add(&name, Entry::Zip(i));

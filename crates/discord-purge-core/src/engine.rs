@@ -27,7 +27,6 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rand::Rng;
 use serde::Serialize;
 
 use crate::ConfirmedRun;
@@ -813,7 +812,7 @@ impl Engine {
     }
 
     fn jitter(&self, duration: Duration) -> Duration {
-        let factor = (rand::thread_rng().r#gen::<f64>() * 2.0 - 1.0) * self.config.jitter;
+        let factor = (rand::random::<f64>() * 2.0 - 1.0) * self.config.jitter;
         Duration::from_secs_f64((duration.as_secs_f64() * (1.0 + factor)).max(0.0))
     }
 
