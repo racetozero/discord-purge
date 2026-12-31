@@ -250,6 +250,96 @@ impl std::fmt::Display for TokenRejected {
 
 impl std::error::Error for TokenRejected {}
 
+/// Read-only mode refused a request that would change data on Discord. No
+/// request was sent.
+#[derive(Debug)]
+pub struct ReadOnlyRefused {
+    pub method: String,
+    pub path: String,
+}
+
+impl std::fmt::Display for ReadOnlyRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "read-only mode refused {} {}: it would change data on Discord, and nothing was sent. Run without --read-only and DISCORD_READ_ONLY to allow changes.",
+            self.method, self.path
+        )
+    }
+}
+
+impl std::error::Error for ReadOnlyRefused {}
+
+/// Discord answered a request with an error status.
+#[derive(Debug)]
+pub struct HttpError {
+    pub method: String,
+    pub path: String,
+    pub status: u16,
+    /// Discord's JSON error code, such as 50001 (Missing Access).
+    pub code: Option<i64>,
+    pub message: String,
+    /// Discord's per-field validation errors, or null.
+    pub errors: serde_json::Value,
+    /// Seconds to wait, for a rate limit that did not end in time.
+    pub retry_after: Option<f64>,
+}
+
+impl std::fmt::Display for HttpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} {} returned HTTP {}",
+            self.method, self.path, self.status
+        )?;
+        if let Some(code) = self.code {
+            write!(f, " (Discord code {code})")?;
+        }
+        write!(f, ": {}. ", self.message)?;
+        f.write_str(match self.status {
+            403 => "Check that your account can see and act in this channel or server.",
+            404 => "Check the IDs, and that your account can see the object.",
+            429 => "Discord limits this route; wait the stated time and retry.",
+            400 => "Check the values you sent against the command help.",
+            s if s >= 500 => "Discord had a server error; retry later.",
+            _ => "Correct the request and retry.",
+        })
+    }
+}
+
+impl std::error::Error for HttpError {}
+
+static READ_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turn read-only mode on for every client in this process.
+pub fn set_read_only(on: bool) {
+    READ_ONLY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// True when requests that change data must be refused: `set_read_only(true)`
+/// was called, or DISCORD_READ_ONLY is 1, true, yes, or on.
+pub fn read_only() -> bool {
+    static ENV: OnceLock<bool> = OnceLock::new();
+    READ_ONLY.load(std::sync::atomic::Ordering::Relaxed)
+        || *ENV.get_or_init(|| {
+            std::env::var("DISCORD_READ_ONLY").is_ok_and(|value| {
+                matches!(
+                    value.trim().to_ascii_lowercase().as_str(),
+                    "1" | "true" | "yes" | "on"
+                )
+            })
+        })
+}
+
+/// The API root: DISCORD_PURGE_API_BASE when set (tests point it at a local
+/// server; `with_base` accepts only PTB or a loopback address), else PTB.
+pub fn default_base() -> String {
+    std::env::var("DISCORD_PURGE_API_BASE")
+        .ok()
+        .filter(|base| !base.is_empty())
+        .unwrap_or_else(|| DEFAULT_BASE.into())
+}
+
 /// Split a request into Discord's rate-limit identity: the route template, with
 /// IDs replaced, and the major parameter (the channel, guild, or webhook ID).
 fn route_key(method: &reqwest::Method, path: &str) -> (String, String) {
@@ -288,7 +378,7 @@ pub struct DiscordClient {
 
 impl DiscordClient {
     pub fn new(token: impl Into<String>) -> anyhow::Result<Self> {
-        Self::with_base(token, DEFAULT_BASE)
+        Self::with_base(token, default_base())
     }
 
     pub fn with_base(token: impl Into<String>, base: impl Into<String>) -> anyhow::Result<Self> {
@@ -498,6 +588,18 @@ impl DiscordClient {
             request
         };
         let request = request.build()?;
+        if read_only()
+            && !matches!(
+                *request.method(),
+                reqwest::Method::GET | reqwest::Method::HEAD
+            )
+        {
+            return Err(ReadOnlyRefused {
+                method: request.method().to_string(),
+                path: api_path(request.url().path()),
+            }
+            .into());
+        }
         let (route, major) = route_key(request.method(), request.url().path());
         loop {
             let until = {
@@ -614,6 +716,15 @@ impl DiscordClient {
         message_id: &str,
         verified: bool,
     ) -> DeleteOutcome {
+        if read_only() {
+            return DeleteOutcome::Fatal(
+                ReadOnlyRefused {
+                    method: "DELETE".into(),
+                    path: format!("/channels/{channel_id}/messages/{message_id}"),
+                }
+                .to_string(),
+            );
+        }
         if self.account_id.get().is_none() && self.current_user().await.is_err() {
             return DeleteOutcome::Unauthorized;
         }
@@ -834,6 +945,16 @@ pub(crate) fn wait_secs(seconds: Option<f64>, fallback: f64) -> Duration {
             .filter(|n| n.is_finite() && *n > 0.0 && *n <= 86400.0)
             .unwrap_or(fallback),
     )
+}
+
+/// The part of a URL path after the API version: `/api/v9/users/@me` gives
+/// `/users/@me`.
+fn api_path(path: &str) -> String {
+    let marker = format!("/{API_VERSION}/");
+    match path.find(&marker) {
+        Some(at) => path[at + marker.len() - 1..].to_string(),
+        None => path.to_string(),
+    }
 }
 
 fn header_str(headers: &reqwest::header::HeaderMap, name: &str) -> Option<String> {

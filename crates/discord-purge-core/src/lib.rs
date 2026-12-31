@@ -161,6 +161,13 @@ impl PreparedRun {
     }
 
     pub async fn confirm(&self, client: &api::DiscordClient) -> anyhow::Result<ConfirmedRun> {
+        if api::read_only() {
+            return Err(api::ReadOnlyRefused {
+                method: "DELETE".into(),
+                path: "/channels/{channel}/messages/{message}".into(),
+            }
+            .into());
+        }
         let me = client.current_user().await?;
         anyhow::ensure!(
             self.account_id == api::UNKNOWN_ACCOUNT || self.account_id == me.id,

@@ -22,7 +22,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::Mutex;
 
-use discord_purge_core::api::{DEFAULT_BASE, DiscordClient, TokenRejected};
+use discord_purge_core::api::{DiscordClient, TokenRejected};
 use discord_purge_core::engine::{Controls, EngineConfig};
 use discord_purge_core::search::INCOMPLETE_NOTICE;
 use discord_purge_core::selection::{self, Selection};
@@ -115,7 +115,7 @@ pub async fn serve(config: Options, port: u16) -> anyhow::Result<()> {
         run_lock: Mutex::new(()),
         session: session.clone(),
         host: format!("127.0.0.1:{port}"),
-        api_base: DEFAULT_BASE.into(),
+        api_base: discord_purge_core::api::default_base(),
     });
 
     let app = router(state);
@@ -582,7 +582,7 @@ mod tests {
             run_lock: Mutex::new(()),
             session: "test-session".into(),
             host: host.clone(),
-            api_base: DEFAULT_BASE.into(),
+            api_base: discord_purge_core::api::DEFAULT_BASE.into(),
         });
         let app = router(state.clone());
         let server = tokio::spawn(async move {

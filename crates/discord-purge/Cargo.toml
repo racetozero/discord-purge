@@ -1,10 +1,22 @@
 [package]
 name = "discord-purge"
-description = "Delete your own Discord messages: TUI + web panel, data-package or live-search sourced, rate-limit friendly."
+description = "Use your Discord account from the shell (discord), and delete your own messages (discord purge, discord-purge): TUI, web panel, agent mode, read-only mode."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+
+[lib]
+name = "discord_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "discord-purge"
+path = "src/main.rs"
+
+[[bin]]
+name = "discord"
+path = "src/bin/discord.rs"
 
 [dependencies]
 anyhow.workspace = true
