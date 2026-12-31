@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Added
+
+- The `discord` command uses your account from the shell: `auth`, `user`,
+  `guild`, `channel`, `dm`, and `message` commands read, create, change, and
+  delete, and `discord api` sends any other API request.
+- `discord search` sends every filter of Discord's search (words, author,
+  mentions, has, channel, pinned, dates, links, embeds, file names, replies,
+  sort), plus local regex and type filters.
+- `discord export` saves search results or full channel and server history as
+  NDJSON, JSON, or CSV, and can download images or all attachments.
+- `discord purge` is the full `discord-purge`, with its terminal UI and web
+  panel. `discord-purge` keeps its flags and output.
+- Agent mode (`--agent`, `DISCORD_AGENT=1`) prints one JSON envelope per command
+  with fixed error codes and exit codes, and `discord skill` prints a guide for
+  agents.
+- Read-only mode (`--read-only`, `DISCORD_READ_ONLY=1`) refuses every request
+  that would change data on Discord, in every command and interface.
+- Releases, installers, and Homebrew install both commands, and `update`
+  replaces both.
+
 ## 0.0.4 - 2026-11-17
 
 ### Changed

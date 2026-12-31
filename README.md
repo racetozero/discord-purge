@@ -12,6 +12,11 @@ discord-purge is one native app with three interfaces: a terminal UI, a local
 web panel, and a plain command for scripts. Every run starts as a preview.
 Nothing is deleted until you review the exact scope and confirm it.
 
+The release also installs `discord`, a general command for your account: read,
+send, search, and export messages, with an agent mode and a read-only mode.
+`discord purge` is the same tool as `discord-purge`. See
+[The `discord` command](#the-discord-command).
+
 > [!CAUTION]
 > Automation of a user account is against Discord's Terms of Service, and
 > Discord can restrict or ban the account. Several steps are built into the app
@@ -50,14 +55,21 @@ powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/rac
 ```
 
 The installer selects the correct release, verifies its SHA-256 checksum, and
-installs `discord-purge` in `~/.local/bin`. Open a new terminal after
-installation.
+installs `discord-purge` and `discord` in `~/.local/bin`. Open a new terminal
+after installation.
+
+On Linux, the Discord desktop app can also install a `discord` command (often
+in `/usr/bin`). `~/.local/bin` usually comes first in `PATH`, so `discord` then
+runs this tool. Start the desktop app from its menu entry, or with its full
+path.
 
 Update later with:
 
 ```bash
-discord-purge update
+discord-purge update   # or: discord update
 ```
+
+The update replaces both commands.
 
 Homebrew on macOS and Linux:
 
@@ -207,6 +219,102 @@ suit most runs:
 The app saves completed messages for each account, so you can stop at any time
 and continue later. Set `DISCORD_PURGE_STATE_DIR` to keep progress and reports
 in a different folder.
+
+## The `discord` command
+
+`discord` uses your account from the shell with the same token, headers, and
+rate limits as `discord-purge`. Sign in once with `discord auth login` (or
+`discord-purge login`); both commands share the saved token.
+
+```bash
+discord auth status                          # the signed-in account
+discord guild list                           # your servers
+discord guild channels 81384788765712384     # a server's channels
+discord dm list                              # your DMs
+discord message list 222 --limit 200         # a channel's history, newest first
+discord message send 222 --content "hi" --file photo.png
+discord message edit 222 333 --content "hello"
+discord message react 222 333 👍
+discord message delete 222 333 --yes         # deleting or leaving needs --yes
+discord api get /users/@me/relationships     # any other API request
+```
+
+Run `discord --help` and `discord <command> --help` for every command.
+
+### Search
+
+`discord search` sends the filters of Discord's search box. Search a server
+(`--guild`, optionally narrowed with `--in CHANNEL`) or one channel or DM
+(`--channel`):
+
+```bash
+discord search --guild 81384788765712384 --from me --has image --after 2025-01-01
+discord search --channel 222 --content invoice --has=-link --sort oldest --all
+discord search --guild 81384788765712384 --link-hostname github.com --match '/v\d+\.\d+/'
+```
+
+| Filter | Discord search |
+| ------ | -------------- |
+| `--content WORDS` | the words |
+| `--from USER\|me`, `--author-type user\|bot\|webhook` | `from:` |
+| `--mentions USER\|me`, `--mentions-role ID`, `--mention-everyone` | `mentions:` |
+| `--has link\|embed\|file\|image\|video\|sound\|sticker\|poll\|snapshot` | `has:` (`--has=-link` excludes) |
+| `--in CHANNEL` | `in:` |
+| `--pinned`, `--not-pinned` | `pinned:` |
+| `--before`, `--after`, `--during` | `before:`, `after:`, `during:` |
+| `--link-hostname`, `--embed-type`, `--embed-provider` | links and embeds |
+| `--attachment-filename`, `--attachment-extension` | file names |
+| `--replied-to-user`, `--replied-to-message` | replies |
+| `--sort newest\|oldest\|relevance` | sort order |
+
+`--match` (text or `/regex/i`) and `--type` filter the results again on your
+computer, for what Discord search cannot do.
+
+### Export
+
+`discord export` saves messages to a folder, and optionally their files:
+
+```bash
+discord export --channel 222 --out ./dm-222 --download images
+discord export --guild 81384788765712384 --out ./server --as csv
+discord export --guild 81384788765712384 --from me --has file --out ./my-files --download attachments
+```
+
+With a search filter, export uses Discord search. Without one, it reads the full
+history of the channels (for `--guild`, of every text channel you can read). It
+writes `messages.ndjson` (or `.json`, `.csv`) and puts files in
+`files/<channel>/`. File downloads go to Discord's file servers without your
+token. Run the same export again to fetch files that failed.
+
+### Agent mode
+
+Add `--agent` (or set `DISCORD_AGENT=1`) for programs and AI agents. Each
+command prints exactly one line of JSON and never asks a question:
+
+```bash
+$ discord --agent guild list
+{"command":"guild list","data":[{"id":"81384788765712384","name":"Discord API"}],"meta":{"count":1},"ok":true}
+$ discord --agent message delete 222 333
+{"command":"message delete","error":{"code":"confirmation_required","message":"..."},"ok":false}
+```
+
+Error codes are `auth`, `api`, `invalid`, `unknown`, `read_only`,
+`confirmation_required`, and `internal`. Exit codes are 0 (ok), 1 (Discord API
+error), 2 (auth), 3 (invalid input, read-only refusal, or no confirmation),
+4 (unknown command), and 5 (other). `discord purge --agent` always runs
+headless, as a dry run unless you add `--execute`.
+
+`discord skill` prints a guide for agents; `discord skill --install` writes it
+to `.claude/skills/discord/SKILL.md`. Skill installers also find it in this
+repository at `.agents/skills/discord`.
+
+### Read-only mode
+
+Add `--read-only` (or set `DISCORD_READ_ONLY=1`) to refuse every request that
+would change data on Discord: send, edit, delete, react, pin, leave, and purge.
+The refusal happens before the request is sent. Reading, searching, and
+exporting work as usual. `discord-purge`, its terminal UI, and its web panel
+also obey `DISCORD_READ_ONLY=1`.
 
 ## Limits
 
