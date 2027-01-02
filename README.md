@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/racetozero/discord-toolkit?sort=semver)](https://github.com/racetozero/discord-toolkit/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/racetozero/discord-toolkit/total)](https://github.com/racetozero/discord-toolkit/releases)
 [![Homebrew](<https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fracetozero%2Fhomebrew-tap%2Fmain%2FFormula%2Fdiscord-toolkit.rb&search=version%20%22(%5B%5E%22%5D%2B)%22&replace=v%241&label=Homebrew&logo=homebrew>)](https://github.com/racetozero/homebrew-tap/blob/main/Formula/discord-toolkit.rb)
-[![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](rust-toolchain.toml)
+[![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://github.com/racetozero/discord-toolkit/blob/main/rust-toolchain.toml)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-informational)](#install)
 [![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success)](https://github.com/rust-secure-code/safety-dance)
 [![Agent mode](https://img.shields.io/badge/agents-JSON%20envelope-informational)](#agent-mode)
